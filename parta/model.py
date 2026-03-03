@@ -63,4 +63,11 @@ def collate_fn(batch: Dict[str, List[torch.tensor]]) -> Dict[str, torch.Tensor]:
     Ensure that the function takes in a batch of data and outputs a dictionary of tensors ready to be fed into the model.
     """
     PAD_ID = 0  # Assume 0 is the padding token ID
-    raise NotImplementedError("Implement collate_fn as described in assignment document")
+    #batch is a list of sentences, generally 16 sentences but can be less in case of incomplete batch.
+    #each sentence is a 1d tensor where each element is the token number
+   
+    padded_batch={}
+    padded_batch["input_ids"]=pad_sequence(batch["input_ids"],batch_first=True,padding_value=PAD_ID)
+    padded_batch["attention_mask"]=pad_sequence(batch["attention_mask"],batch_first=True,padding_value=0)
+
+    return padded_batch
