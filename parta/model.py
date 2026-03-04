@@ -52,7 +52,8 @@ class AttentionHead(nn.Module):
         Q=self.W_Q(X)  #this is X@W_Q so (batch_size,seq_len,d_model) @(d_model,d_head) gives (batch_size,seq_len,d_head)
         K=self.W_K(X)  #this is X@W_K so (batch_size,seq_len,d_model) @(d_model,d_head) gives (batch_size,seq_len,d_head)
         
-        total_mask=torch.triu(padding_mask)
+        total_mask=1-torch.tril(padding_mask.unsqueeze(2) @ padding_mask.unsqueeze(1))#genius method for masking
+
         scores=(Q@K.transpose(1,2))/math.sqrt(self.d_head) #dim is (batch_size,seq_len,seq_len)
         scores+=total_mask*(-1e9)
           #tranpose makes K having dimension (batch_size,d_head,seq_len) by swapping dim1 and dim2
@@ -119,8 +120,8 @@ class LanguageModel(nn.Module):
         self.tau=self.config["tau"]
         self.blocks = nn.ModuleList([TransformerBlock(self.d_model,self.n_heads,self.d_head) for _ in range(self.n_layers)])
         self.embedding = None
-        self.unembedding = None
-        self.pos_encoding = None
+        self.unembedding = None 
+        self.pos_encoding = PositionalEncoding(self.d_model, 512)
         
 
 
@@ -174,11 +175,13 @@ class LanguageModel(nn.Module):
             Logits are the raw, unnormalized scores output by the model, which can be converted to probabilities using a softmax function.
         """
         padding_mask=attention_mask
-        X=input_ids
+        X=self.embedding(input_ids) + self.pos_encoding(input_ids)
+
+      
         for i,block in enumerate(self.blocks):
             X=block(X,padding_mask)
-
-        return X
+        #implement final layer
+        return self.unembedding(X)
 
         
         raise NotImplementedError("Implement forward as described in assignment document")
