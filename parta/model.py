@@ -27,7 +27,7 @@ class PositionalEncoding(nn.Module):
         pe=torch.zeros(seq_len,d_model)
         pos=torch.arange(seq_len,dtype=torch.float).unsqueeze(1) #(seq_len,1)
         i=torch.arange(d_model,dtype=torch.float)
-        c=np.log(10000)/d_model
+        c=torch.log(10000)/d_model
         even_divide= torch.exp(c*i[0::2])
         odd_divide=torch.exp(c*(i[1::2]-1))#odd and even case elegantly handled
        
@@ -42,14 +42,36 @@ class PositionalEncoding(nn.Module):
 class AttentionHead(nn.Module):
     def __init__(self,d_model,d_head):
         super().__init__()
+        self.d_model=d_model
+        self.d_head= d_head
+        self.W_Q=nn.Linear(d_model,d_head,bias=False)
+        self.W_K=nn.Linear(d_model,d_head,bias=False)
+        self.W_V=nn.Linear(d_model,d_head,bias=False)
+
+    def forward(self,X,padding_mask):
+        Q=self.W_Q(X)  #this is X@W_Q so (batch_size,seq_len,d_model) @(d_model,d_head) gives (batch_size,seq_len,d_head)
+        K=self.W_K(X)  #this is X@W_K so (batch_size,seq_len,d_model) @(d_model,d_head) gives (batch_size,seq_len,d_head)
         
-        pass
+        total_mask=torch.triu(padding_mask)
+        scores=(Q@K.transpose(1,2))/math.sqrt(self.d_head) #dim is (batch_size,seq_len,seq_len)
+        scores+=total_mask*(-1e9)
+          #tranpose makes K having dimension (batch_size,d_head,seq_len) by swapping dim1 and dim2
+        #so Q@K.tranpose(1,2) gives (batch_size,seq_len,seq_len) as tensor multiplication is defined as just matmuling the last two dims in pytorch
+        V=self.W_V(X) #this will be (batch_size,seq_len,d_head)
+        
+        return torch.softmax(scores,dim=-1)@V #(B,L,L) @(B,L,d_head) = (B,L,d_head)
+        
+        
 
 class MultiHeadAttention(nn.Module):
     def __init__(self,n_heads,d_model,d_head):
         super().__init__()
-        
+        self.W_O=nn.Linear(d_head*n_heads,d_model,bias=False)
         self.heads=nn.ModuleList([AttentionHead(d_model,d_head) for _ in range(n_heads)])
+
+    def forward(self,X,padding_mask):
+        return self.W_O(torch.concat([head(X,padding_mask) for head in self.heads],dim=-1)) #head(X) = head.forward(X) bcz of nn.Module
+    #python is amazing, concatenating all (B,L,d_head) outputs in a single line of code just using list comprehension
 
 
 class TransformerBlock(nn.Module):
@@ -58,13 +80,21 @@ class TransformerBlock(nn.Module):
         self.layer_norm1=nn.LayerNorm(d_model)
         self.layer_norm2=nn.LayerNorm(d_model)
         self.attention=MultiHeadAttention(n_heads,d_model,d_head)
+        self.up_project=nn.Linear(d_model,4*d_model,bias=True)
+        self.down_project=nn.Linear(4*d_model,d_model,bias=True)
 
-    def forward(self, X):
+    def forward(self, X, padding_mask):
         X_norm=self.layer_norm1(X)
-        Z=MultiHeadAttention(X_norm)
-        Z=Z+X
+        Z1=self.attention(X_norm,padding_mask)
+        Z=Z1+X
+        Z_norm=self.layer_norm2(Z)
+        Z_norm= self.up_project(Z_norm)
+        Z_norm=nn.functional.gelu(Z_norm)
+        Z2 = self.down_project(Z_norm)
+        return Z+Z2
+        
 
-    pass
+   
 
 
 class LanguageModel(nn.Module):
@@ -87,7 +117,10 @@ class LanguageModel(nn.Module):
         self.vocab_size=self.config["vocab_size"]
         self.mode=self.config["mode"]
         self.tau=self.config["tau"]
-        self.blocks = nn.ModuleList([TransformerBlock(self.d_model) for _ in range(self.n_layers)])
+        self.blocks = nn.ModuleList([TransformerBlock(self.d_model,self.n_heads,self.d_head) for _ in range(self.n_layers)])
+        self.embedding = None
+        self.unembedding = None
+        self.pos_encoding = None
         
 
 
@@ -104,24 +137,29 @@ class LanguageModel(nn.Module):
         self.embedding=InputEmbeddings(self.d_model,self.vocab_size,weights["W_vocab"])
         # self.embedding = nn.Embedding.from_pretrained(weights["W_vocab"], freeze=False)
         self.unembedding=nn.Linear(self.d_model ,self.vocab_size, bias =False)
-        self.unembedding.weight=nn.parameter(weights["W_devocab"])
+        self.unembedding.weight=nn.Parameter(weights["W_devocab"])
 
-        for i,block in enumerate(self.blocks):
+        for l,block in enumerate(self.blocks):
 
-            block.layer_norm1.weight=nn.Parameter(weights[f"gamma_{i+1}_1"])#i+1 due to 1 indexing
-            block.layer_norm2.weight=nn.Parameter(weights[f"gamma_{i+1}_2"])
-            block.layer_norm1.bias=nn.Parameter(weights[f"beta_{i+1}_1"])#i+1 due to 1 indexing
-            block.layer_norm2.bias=nn.Parameter(weights[f"beta_{i+1}_2"])
-            
+            block.layer_norm1.weight=nn.Parameter(weights[f"gamma_{l+1}_1"])#l+1 due to 1 indexing
+            block.layer_norm2.weight=nn.Parameter(weights[f"gamma_{l+1}_2"])
+            block.layer_norm1.bias=nn.Parameter(weights[f"beta_{l+1}_1"])#l+1 due to 1 indexing
+            block.layer_norm2.bias=nn.Parameter(weights[f"beta_{l+1}_2"])
+            block.up_project.weight=nn.Parameter(weights[f"W_{l+1}_up"])
+            block.up_project.bias=nn.Parameter(weights[f"b_{l+1}_up"])
+            block.down_project.weight=nn.Parameter(weights[f"W_{l+1}_down"])
+            block.down_project.bias=nn.Parameter(weights[f"b_{l+1}_down"])
+
+            block.attention.W_O.weight=nn.Parameter(weights[f"W_{l+1}_O"])
             for j in range(self.n_heads):
-                block.attention.heads[j].W_Q = nn.Parameter(weights[f"W_{i+1}_Q_{j+1}"])
-                block.attention.heads[j].W_K = nn.Parameter(weights[f"W_{i+1}_K_{j+1}"])
-                block.attention.heads[j].W_V = nn.Parameter(weights[f"W_{i+1}_V_{j+1}"])
+                block.attention.heads[j].W_Q.weight = nn.Parameter(weights[f"W_{l+1}_Q_{j+1}"])
+                block.attention.heads[j].W_K.weight = nn.Parameter(weights[f"W_{l+1}_K_{j+1}"])
+                block.attention.heads[j].W_V.weight = nn.Parameter(weights[f"W_{l+1}_V_{j+1}"])
 
 
         
         
-        raise NotImplementedError("Implement set_weights as described in assignment document")
+        # raise NotImplementedError("Implement set_weights as described in assignment document")
 
     def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
         """
@@ -135,7 +173,12 @@ class LanguageModel(nn.Module):
             - A tensor of shape (batch_size, sequence_len, vocab_size) containing the logits for each token in the vocabulary.
             Logits are the raw, unnormalized scores output by the model, which can be converted to probabilities using a softmax function.
         """
-        
+        padding_mask=attention_mask
+        X=input_ids
+        for i,block in enumerate(self.blocks):
+            X=block(X,padding_mask)
+
+        return X
 
         
         raise NotImplementedError("Implement forward as described in assignment document")
@@ -155,7 +198,7 @@ def load_model(config: Dict[str, Any], weights: Dict[str, Any]):
     return model
 
 
-def collate_fn(batch: Dict[str, List[torch.tensor]]) -> Dict[str, torch.Tensor]:
+def collate_fn(batch: Dict[str, List[torch.Tensor]]) -> Dict[str, torch.Tensor]:
     """
     This is a sample code. Replace with your own.
     However, DO NOT CHANGE THE SIGNATURE OF THIS FUNCTION.
