@@ -164,10 +164,8 @@ class LanguageModel(nn.Module):
             block.W_down = nn.Parameter(weights[f"W_{l+1}_down"])
             block.b_down = nn.Parameter(weights[f"b_{l+1}_down"])
             block.attention.W_O=nn.Parameter(weights[f"W_{l+1}_O"].T)
-            # print(abs(w0-w0.T).mean())
 
             
-            print(weights[f"W_{0+1}_V_{0+1}"].shape)
             block.attention.W_Q = nn.Parameter((torch.cat([weights[f"W_{l+1}_Q_{j+1}"] for j in range(self.n_heads)],dim=0)).T)
             block.attention.W_K = nn.Parameter((torch.cat([weights[f"W_{l+1}_K_{j+1}"] for j in range(self.n_heads)],dim=0)).T)
             block.attention.W_V = nn.Parameter((torch.cat([weights[f"W_{l+1}_V_{j+1}"] for j in range(self.n_heads)],dim=0)).T)
