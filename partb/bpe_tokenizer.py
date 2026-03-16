@@ -14,8 +14,8 @@ class BPETokenizer:
     def train(self, corpus):
         
         if isinstance(corpus, list):
-            corpus = "".join(corpus) # i am adding space which is unnecessary but not sure if to add or not
-        corpus = re.sub(r'[\u200b\ufeff]', '', corpus)
+            corpus = "".join(corpus) # i may be adding space which is unnecessary but not sure if to add or not
+        # corpus = re.sub(r'[\u200b\ufeff]', '', corpus)
         corpus=list(corpus)
         
         self.decoding=self.special_tokens + list(set(corpus)) #number to unique char map
