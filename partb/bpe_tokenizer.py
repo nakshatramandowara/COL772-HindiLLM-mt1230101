@@ -1,4 +1,4 @@
-import os
+
 import json    
 import re
 
@@ -111,15 +111,14 @@ class BPETokenizer:
             "initial_vocab_size": self.initial_vocab_size,
             "special_tokens": self.special_tokens,
             "decoding": self.decoding,
-            "merges": self.merges,
-           
-        }
-        
+            "merges": self.merges,}
         with open(filepath, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, indent=4)
 
     def load(self, filepath):
         """Loads the tokenizer state from a JSON file and rebuilds mappings."""
+        if(os.path.isdir(filepath)):
+            filepath = os.path.join(filepath, "tokenizer.json")
         with open(filepath, 'r', encoding='utf-8') as f:
             data = json.load(f)
             
@@ -134,7 +133,6 @@ class BPETokenizer:
 
         # Rebuild the encoding dictionary
         self.encoding = {}
-        
         # 1. Map base strings (special tokens + initial characters)
         for i in range(self.initial_vocab_size):
             self.encoding[self.decoding[i]] = i
