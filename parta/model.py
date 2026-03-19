@@ -4,7 +4,7 @@ import torch.nn as nn
 from torch.nn.utils.rnn import pad_sequence
 from typing import Any, Dict, List
 import math
-import numpy as np
+
 
 
 class PositionalEncoding(nn.Module):
@@ -108,34 +108,47 @@ class LanguageModel(nn.Module):
     This is a stub class for the assignment.
     Feel free to change the function signatures (including that of __init__, forward) as you need them.
     """
-
     def __init__(self, config: Dict[str, Any]):
-        """
-        Build the LanguageModel based on the config.
-        
-        """
         super().__init__()
         self.config = config
-        self.d_model=self.config["d_model"]
-        self.n_heads= self.config["n_heads"]
+        self.d_model = self.config["d_model"]
+        self.n_heads = self.config["n_heads"]
         self.d_head = self.config["d_head"]
-        self.n_layers=self.config["n_layers"]
-        self.vocab_size=self.config["vocab_size"]
-        self.mode=self.config["mode"]
-        if(self.mode=="tanh-clipped"):
-            
-            self.tau=self.config["tau"]
-        else:
-            self.tau=0
-        self.blocks = nn.ModuleList([TransformerBlock(self.d_model,self.n_heads,self.d_head,self.mode,self.tau) for _ in range(self.n_layers)])
-        self.embedding = None
-        self.unembedding = None 
-        self.pos_encoding = PositionalEncoding(self.d_model, 512)
+        self.n_layers = self.config["n_layers"]
+        self.vocab_size = self.config["vocab_size"]
+        self.mode = self.config["mode"]
+        self.tau = self.config.get("tau", 0) if self.mode == "tanh-clipped" else 0
         
-        
-        
+        # 1. Define ALL layers here so PyTorch registers their parameters
+        self.embedding = nn.Embedding(self.vocab_size, self.d_model)
+        self.pos_encoding = PositionalEncoding(self.d_model, 512) # Assuming max seq_len 512
+        self.blocks = nn.ModuleList([
+            TransformerBlock(self.d_model, self.n_heads, self.d_head, self.mode, self.tau) 
+            for _ in range(self.n_layers)
+        ])
+        self.layer_norm_final = nn.LayerNorm(self.d_model)
+        self.unembedding = nn.Linear(self.d_model, self.vocab_size, bias=False)
 
+        # 2. Call the random initialization right when the model is created
+        self.init_weights()
 
+    def init_weights(self):
+        """Randomly initializes weights for training from scratch."""
+        for name, param in self.named_parameters():
+            if not param.requires_grad:
+                continue
+                
+            # Matrices (like W_Q, W_K, W_V, Linear weights) get Xavier initialization
+            if param.dim() >= 2:
+                nn.init.xavier_uniform_(param)
+            # Biases get initialized to 0
+            elif 'b_' in name or 'bias' in name or 'beta' in name:
+                nn.init.zeros_(param)
+            # LayerNorm scaling factors (gamma) get initialized to 1
+            elif 'gamma' in name or 'weight' in name:
+                nn.init.ones_(param)
+                
+    
 
     def set_weights(self, weights: Dict[str, Any]):
         """
