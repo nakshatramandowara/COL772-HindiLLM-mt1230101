@@ -1,5 +1,6 @@
 import os
 import json    
+from random import random
 import re
 
 class BPETokenizer:
@@ -77,16 +78,22 @@ class BPETokenizer:
                 i += 1
         return new_corpus
 
-    def encode(self, text, sos_and_eos=False, fill_to_length=None):
+    def encode(self, text, sos_and_eos=False, fill_to_length=None, dropout=0):
         chunks = self.pat.findall(text)
         ans = []
 
         for chunk in chunks:
             chunk_ids = [self.encoding.get(char, self.unk_id) for char in chunk]
-            while(len(chunk_ids) >= 2):
-                pair = min(zip(chunk_ids[:-1], chunk_ids[1:]), key=lambda x: self.merge_ranks.get(x, float('inf')))
-                if pair not in self.merge_ranks:
+            while len(chunk_ids) >= 2:
+                # each candidate pair is independently dropped with prob dropout
+                pairs = set(zip(chunk_ids[:-1], chunk_ids[1:]))
+                valid = {p: self.merge_ranks[p] for p in pairs 
+                        if p in self.merge_ranks and (dropout<=0 or dropout<random.random())}
+                
+                if not valid:
                     break
+                
+                pair = min(valid, key=valid.get)
                 chunk_ids = self.merge(pair, chunk_ids, update=False)
             ans.extend(chunk_ids)
 
