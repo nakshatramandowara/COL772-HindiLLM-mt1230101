@@ -1,7 +1,7 @@
 """
 COL772 — Hindi LLM · Part C  ·  Full training pipeline
 =======================================================
-Runs end-to-end on a local machine with AMP and torch.compile optimizations.
+Runs end-to-end on a local machine with AMP optimizations.
 """
 
 import argparse
@@ -12,7 +12,6 @@ import json
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
-
 
 import torch
 import torch.nn as nn
@@ -39,9 +38,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--corpus_file", type=Path, default=None)
     
     p.add_argument("--batch_size", type=int, default=64) 
-    p.add_argument("--max_seq_len", type=int, default=128)
-    p.add_argument("--tune_epochs", type=int, default=5)
-    p.add_argument("--final_epochs", type=int, default=10)
+    p.add_argument("--max_seq_len", type=int, default=512)
+    p.add_argument("--tune_epochs", type=int, default=10)   # Increased from 5
+    p.add_argument("--final_epochs", type=int, default=30)  # Increased from 10
     p.add_argument("--patience", type=int, default=3)
     p.add_argument("--grad_clip", type=float, default=1.0)
     p.add_argument("--log_every", type=int, default=100)
@@ -69,7 +68,8 @@ def parse_args() -> argparse.Namespace:
 # TOKENIZERS & DATA
 # ══════════════════════════════════════════════════════════════════════════════
 
-VOCAB_SIZES = [1]
+# Updated to realistic BPE vocabulary sizes
+VOCAB_SIZES = [3000, 5000, 8000]
 
 def train_tokenizers(args: argparse.Namespace) -> Dict[str, Path]:
     print(f"\n{'='*60}\n  TOKENIZER TRAINING\n{'='*60}")
@@ -81,7 +81,9 @@ def train_tokenizers(args: argparse.Namespace) -> Dict[str, Path]:
         print(f"── vocab_size={vs}  →  {out_dir}")
 
         tok = BPETokenizer(vocab_size=vs)
-        tok.train(str(args.corpus_file)) 
+        with open(args.corpus_file, "r", encoding="utf-8") as f:
+            corpus = f.read()
+        tok.train(corpus)
         tok.save(str(out_dir))            
 
         paths[str(vs)] = out_dir
@@ -98,13 +100,22 @@ class TextDataset(Dataset):
 
     def __getitem__(self, idx: int) -> Dict:
         raw_text = self.lines[idx]
-        token_ids = self.tokenizer.encode(raw_text, sos_and_eos=False)[:self.max_seq_len + 1]
+        token_ids = self.tokenizer.encode(raw_text, sos_and_eos=False)
         
+        # FIX 1: Safely handle lines that tokenize to fewer than 2 tokens
+        if len(token_ids) < 2:
+            pad = self.tokenizer.pad_id if self.tokenizer.pad_id is not None else 0
+            token_ids = [pad, pad]
+            char_len = 0
+        elif len(token_ids) > self.max_seq_len + 1:
+            token_ids = token_ids[:self.max_seq_len + 1]
+            char_len = len(self.tokenizer.decode(token_ids[1:]))
+        else:
+            # O(1) character count, avoiding the expensive decoding loop
+            char_len = len(raw_text) - len(self.tokenizer.decode([token_ids[0]]))
+
         input_ids = torch.tensor(token_ids[:-1], dtype=torch.long)
         targets = torch.tensor(token_ids[1:], dtype=torch.long)
-
-        # O(1) character count, avoiding the expensive decoding loop
-        char_len = len(raw_text)
 
         return {"input_ids": input_ids, "attn_mask": torch.ones_like(input_ids), "targets": targets, "char_len": char_len}
 
@@ -133,12 +144,8 @@ def build_model(vocab_size: int, d_model: int, n_layers: int, device: torch.devi
     cfg = {"d_model": d_model, "n_heads": 4, "d_head": d_model // 4, "n_layers": n_layers, "vocab_size": vocab_size, "mode": "standard", "tau": 1.5}
     model = LanguageModel(cfg).to(device)
     
-    if device.type == "cuda" and int(torch.__version__.split('.')[0]) >= 2:
-        try:
-            model = torch.compile(model)
-        except Exception as e:
-            print(f" [Warning] torch.compile failed: {e}")
-            
+    # torch.compile completely removed from here
+    
     return model
 
 
@@ -148,19 +155,13 @@ def compute_bpc_loss(
     vocab_size: int,
     pad_id: int,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Shared loss computation used by both training and evaluation.
-
-    Returns:
-        loss:          scalar cross-entropy over non-pad tokens (for backprop).
-        per_token:     per-token loss tensor, same shape as targets.
-        valid_mask:    bool mask — True for tokens that count toward BPC.
-    """
     criterion = nn.CrossEntropyLoss(ignore_index=pad_id, reduction="none")
     per_token = criterion(logits.view(-1, vocab_size), targets.view(-1)).view(targets.shape)
     
-    # Only mask padding. UNK and EOS are valid predictions and must be penalized.
     valid_mask = (targets != pad_id)
-    loss = per_token.sum() / valid_mask.sum()
+    
+    # FIX 2: Clamp denominator to prevent NaN loss on empty/all-pad batches
+    loss = per_token.sum() / valid_mask.sum().clamp_min(1.0)
     
     return loss, per_token, valid_mask
 
@@ -182,7 +183,8 @@ def evaluate_bpc(model, dataloader, vocab_size, pad_id, device) -> float:
         total_loss  += (per_token_loss * valid_mask).sum().item()
         total_chars += batch["char_lens"].sum().item()
 
-    return total_loss / (total_chars * math.log(2))
+    # FIX 3: Prevent ZeroDivisionError if dataset/chars is entirely empty
+    return total_loss / (max(total_chars, 1e-9) * math.log(2))
 
 
 def train_one_epoch(model, optimizer, dataloader, vocab_size, pad_id, device, epoch, total_epochs, grad_clip, log_every, scaler) -> float:
@@ -218,13 +220,12 @@ def train_one_epoch(model, optimizer, dataloader, vocab_size, pad_id, device, ep
         if step % log_every == 0 and batch_chars > 0:
             print(f"  Epoch {epoch}/{total_epochs} | step {step:>5}/{len(dataloader)} | batch BPC: {batch_loss / (batch_chars * math.log(2)):.4f}")
 
-    return total_loss / (total_chars * math.log(2))
+    # FIX 3: Prevent ZeroDivisionError
+    return total_loss / (max(total_chars, 1e-9) * math.log(2))
 
 # ══════════════════════════════════════════════════════════════════════════════
 # EXPERIMENT RUNNERS
 # ══════════════════════════════════════════════════════════════════════════════
-
-
 
 def _run_training_loop(
     train_dl: DataLoader, 
@@ -239,15 +240,15 @@ def _run_training_loop(
     is_final: bool = False, 
     ckpt_info: Optional[Dict] = None
 ) -> Tuple[List[float], List[float], float]:
-    """Core training & evaluation loop used by all experiment stages."""
     
     model = build_model(vocab_size, arch["d_model"], arch["n_layers"], device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     
-    # Final training uses a tighter eta_min schedule than tuning
     eta_min = lr * (0.05 if is_final else 0.1)
     scheduler = CosineAnnealingLR(optimizer, T_max=epochs, eta_min=eta_min)
-    scaler = torch.cuda.amp.GradScaler() if device.type == "cuda" else None
+    
+  
+    scaler = torch.amp.GradScaler("cuda") if device.type == "cuda" else None
 
     train_hist, valid_hist = [], []
     best_val_bpc = float("inf")
@@ -261,7 +262,6 @@ def _run_training_loop(
         train_hist.append(train_bpc)
         valid_hist.append(val_bpc)
 
-        # Tracking and Checkpointing logic
         if val_bpc < best_val_bpc:
             best_val_bpc, no_improve = val_bpc, 0
             if is_final and ckpt_info:
@@ -278,16 +278,11 @@ def _run_training_loop(
         if not is_final:
             print(f"   Epoch {epoch}/{epochs}  Val BPC: {val_bpc:.4f}")
 
-    # Memory Cleanup
     del model
     if device.type == "cuda": torch.cuda.empty_cache()
 
     return valid_hist, train_hist, best_val_bpc
 
-
-# ══════════════════════════════════════════════════════════════════════════════
-# EXPERIMENT RUNNERS
-# ══════════════════════════════════════════════════════════════════════════════
 
 def run_grid_search(train_dl, valid_dl, vocab_size, pad_id, device, args) -> Tuple[Dict, float]:
     print(f"\n{'='*60}\n  HYPERPARAMETER GRID SEARCH  (pruned)\n{'='*60}")
@@ -305,7 +300,7 @@ def run_grid_search(train_dl, valid_dl, vocab_size, pad_id, device, args) -> Tup
         if best_val < best_bpc:
             best_bpc, best_arch, best_lr = best_val, arch, lr
 
-    _plot_lines(results, "Validation BPC — Grid Search", args.plot_dir / "grid_search_bpc.png", args.tune_epochs)
+    _plot_lines(results, "Validation BPC — Grid Search", args.plot_dir / "grid_search_bpc.png")
     return best_arch, best_lr
 
 
@@ -323,8 +318,8 @@ def compare_tokenizers(tok_paths, arch, lr, device, args) -> Tuple[Dict[str, Lis
         val_hist, _, _ = _run_training_loop(train_dl, valid_dl, vocab_size, pad_id, arch, lr, args.tune_epochs, device, args)
         results[tok_name] = val_hist
 
-    best_tok = min(results, key=lambda k: results[k][-1])
-    _plot_lines({f"vocab={k}": v for k, v in results.items()}, "Tokenizer Comparison", args.plot_dir / "tokenizer_comparison_bpc.png", args.tune_epochs)
+    best_tok = min(results, key=lambda k: min(results[k]))
+    _plot_lines({f"vocab={k}": v for k, v in results.items()}, "Tokenizer Comparison", args.plot_dir / "tokenizer_comparison_bpc.png")
     
     return results, best_tok
 
@@ -343,14 +338,10 @@ def final_train(best_tok_name, tok_paths, arch, lr, device, args) -> None:
         is_final=True, ckpt_info=ckpt_info
     )
 
-    _plot_lines({"Train BPC": train_hist, "Validation BPC": val_hist}, "Final Model BPC", args.plot_dir / "final_model_bpc.png", len(train_hist))
+    _plot_lines({"Train BPC": train_hist, "Validation BPC": val_hist}, "Final Model BPC", args.plot_dir / "final_model_bpc.png")
     return
 
-def _plot_lines(data, title, save_path, n_epochs):
-    """
-    Overridden for headless environments.
-    Intercepts the .png save_path, changes it to .json, and dumps the raw data.
-    """
+def _plot_lines(data, title, save_path):
     json_path = save_path.with_suffix(".json")
     payload = {"title": title, "data": data}
     with open(json_path, "w", encoding="utf-8") as f:
@@ -374,12 +365,13 @@ if __name__ == "__main__":
 
     tok_paths = train_tokenizers(args)
 
-    proxy_label = str(min(VOCAB_SIZES))#using smallest vocab size only for grid search
+    proxy_label = str(min(VOCAB_SIZES))
     print(f"\n[INFO] Using tokenizer '{proxy_label}' as proxy for grid search.")
     
     tok_proxy = BPETokenizer()
     tok_proxy.load(str(tok_paths[proxy_label]))
-    pad_proxy, vocab_proxy = tok_proxy.pad_id , len(tok_proxy.decoding)
+    pad_proxy = tok_proxy.pad_id if tok_proxy.pad_id is not None else 0
+    vocab_proxy = len(tok_proxy.decoding)
     
     train_dl_proxy, valid_dl_proxy = build_loaders(tok_proxy, args)
     best_arch, best_lr = run_grid_search(train_dl_proxy, valid_dl_proxy, vocab_proxy, pad_proxy, device, args)

@@ -101,8 +101,6 @@ class TransformerBlock(nn.Module):
         return Z+Z2
        
         
-
-
 class LanguageModel(nn.Module):
     """
     This is a stub class for the assignment.
