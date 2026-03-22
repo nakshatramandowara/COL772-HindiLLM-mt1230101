@@ -81,10 +81,11 @@ def train_tokenizers(args: argparse.Namespace) -> Dict[str, Path]:
         print(f"── vocab_size={vs}  →  {out_dir}")
 
         tok = BPETokenizer(vocab_size=vs)
+        tok = BPETokenizer(vocab_size=vs)
         with open(args.corpus_file, "r", encoding="utf-8") as f:
             corpus = f.read()
         tok.train(corpus)
-        tok.save(str(out_dir))            
+        tok.save(str(out_dir))      
 
         paths[str(vs)] = out_dir
         
