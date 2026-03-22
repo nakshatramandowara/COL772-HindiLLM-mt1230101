@@ -48,6 +48,8 @@ class MultiHeadAttention(nn.Module):
         self.mode = mode
         self.tau = tau
         self.pos_encoding = pos_encoding
+        self.dropout = nn.Dropout(0.1)  #added dropout
+
         
         self.W_Q = nn.Parameter(torch.zeros(self.d_inner, self.d_model))
         self.W_K = nn.Parameter(torch.zeros(self.d_inner, self.d_model))
@@ -92,9 +94,13 @@ class TransformerBlock(nn.Module):
         self.layer_norm1 = nn.LayerNorm(d_model)
         self.layer_norm2 = nn.LayerNorm(d_model)
         self.attention = MultiHeadAttention(n_heads, d_model, d_head, pos_encoding, mode, tau)
-        self.W_up   = nn.Parameter(torch.zeros(d_model, 4*d_model))  # [128, 512]
-        self.b_up   = nn.Parameter(torch.zeros(4*d_model))
-        self.W_down = nn.Parameter(torch.zeros(4*d_model, d_model)) # [512, 128]
+       
+        hidden_dim = 4*d_model
+        
+        self.W_up   = nn.Parameter(torch.zeros(d_model, hidden_dim))  
+        self.b_up   = nn.Parameter(torch.zeros(hidden_dim))
+        
+        self.W_down = nn.Parameter(torch.zeros(hidden_dim, d_model)) 
         self.b_down = nn.Parameter(torch.zeros(d_model))
 
     def forward(self, X, padding_mask):
@@ -103,9 +109,8 @@ class TransformerBlock(nn.Module):
         Z = Z1 + X
         Z_norm = self.layer_norm2(Z)
        
-        Z_norm = nn.functional.gelu(Z_norm @ self.W_up + self.b_up)
-
-        Z2 = Z_norm @ self.W_down + self.b_down
+        Z1= nn.functional.gelu(Z_norm @ self.W_up + self.b_up)
+        Z2 = Z1@ self.W_down + self.b_down
    
         return Z + Z2
        
@@ -125,7 +130,7 @@ class LanguageModel(nn.Module):
         self.vocab_size = self.config["vocab_size"]
         self.mode = self.config["mode"]
         self.tau = self.config.get("tau", 0) if self.mode == "tanh-clipped" else 0
-        self.base = self.config.get("base", 20000)
+        self.base = self.config.get("base", 10000)
         self.max_seq_len = self.config.get("max_seq_len", 512)
         # 1. Define ALL layers here so PyTorch registers their parameters
         self.embedding = nn.Embedding(self.vocab_size, self.d_model)
