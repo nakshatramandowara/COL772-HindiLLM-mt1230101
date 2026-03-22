@@ -23,7 +23,7 @@ class BPETokenizer:
 
     def train(self, corpus):
         if isinstance(corpus, list):
-            corpus = "".join(corpus)
+            corpus = " ".join(corpus)
 
         chunks = self.pat.findall(corpus)
         unique_chars = list(set("".join(chunks)))
@@ -86,9 +86,8 @@ class BPETokenizer:
             chunk_ids = [self.encoding.get(char, self.unk_id) for char in chunk]
             while len(chunk_ids) >= 2:
                 # each candidate pair is independently dropped with prob dropout
-                pairs = set(zip(chunk_ids[:-1], chunk_ids[1:]))
-                valid = {p: self.merge_ranks[p] for p in pairs 
-                        if p in self.merge_ranks and (dropout<=0 or dropout<random.random())}
+                valid = {p: self.merge_ranks[p] for p in zip(chunk_ids[:-1], chunk_ids[1:])
+                if p in self.merge_ranks and (dropout <= 0 or random() > dropout)}
                 
                 if not valid:
                     break

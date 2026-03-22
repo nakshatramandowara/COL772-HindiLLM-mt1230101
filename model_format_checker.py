@@ -9,9 +9,23 @@ def load_model_and_tokenizer(model_path, tokenizer_path):
     """
     CHANGE THIS FUNCTION TO LOAD YOUR TRAINED MODEL AND TOKENIZER FROM THE CHECKPOINT DIRECTORY.
     """
-    raise NotImplementedError("You need to implement the load_model_and_tokenizer function to load your trained model and tokenizer from the checkpoint directory.")
+    tok = BPETokenizer()
+    tok.load(tokenizer_path)
+    vocab_size = tok.get_vocab_size()  # same as what training used
 
+    ckpt = torch.load(model_path, map_location="cpu")
+   # already a plain dict, matches build_model() exactly
 
+    
+    model = LanguageModel(ckpt["config"])
+    
+    # model.load_state_dict(ckpt["model_state"])
+    model.eval()
+    
+    return model, tok
+    
+
+    
 def check_format(model, tokenizer, texts):
     """
     Hands-off. This function checks whether your model, tokenizer and collate_fn are compatible with the expected format for the assignment.
@@ -27,6 +41,7 @@ def check_format(model, tokenizer, texts):
     model.eval()
 
     input_ids = [tokenizer.encode(text) for text in texts]
+    print(input_ids)
     assert all(isinstance(ids, list) for ids in input_ids), "Tokenizer encode method should return a list of token IDs for each input text."
     attention_masks = [[1] * len(ids) for ids in input_ids]
     input_ids = [torch.tensor(ids) for ids in input_ids]
@@ -45,6 +60,8 @@ def check_format(model, tokenizer, texts):
 
     with torch.no_grad():
         logits = model(padded_input_ids, padded_attention_mask)
+        print(logits.shape)
+        print(logits)
         assert isinstance(logits, torch.Tensor), "Model should return logits as a PyTorch tensor."
         assert logits.shape[0] == len(texts), "Logits batch size should match the number of input texts."
         assert logits.shape[1] == max(len(ids) for ids in input_ids), "Logits sequence length should match the longest input text after padding."
@@ -58,7 +75,7 @@ if __name__ == "__main__":
     parser.add_argument('--tokenizer_path', type=str, required=True, help='Path to the tokenizer checkpoint directory')
     args = parser.parse_args()
 
-    model, tokenizer = load_model_and_tokenizer(args.model_path, args.model_path)
+    model, tokenizer = load_model_and_tokenizer(args.model_path, args.tokenizer_path)
 
     # Example texts to check format
     texts = [

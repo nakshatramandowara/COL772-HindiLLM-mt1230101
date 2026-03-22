@@ -141,6 +141,8 @@ class LanguageModel(nn.Module):
         ])
         self.layer_norm_final = nn.LayerNorm(self.d_model)
         self.unembedding = nn.Linear(self.d_model, self.vocab_size, bias=False)
+        if(self.config.get("weight_tying")):
+            self.unembedding.weight = nn.Parameter(self.embedding.weight)  # Weight tying
 
         # 2. Call the random initialization right when the model is created
         self.init_weights()
