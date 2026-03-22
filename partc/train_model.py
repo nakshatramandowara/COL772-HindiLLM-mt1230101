@@ -38,14 +38,15 @@ def parse_args():
     p.add_argument("--corpus_file",  type=Path,  default=ROOT_DIR / "data" / "tokenizer_corpus.txt")
     p.add_argument("--batch_size",   type=int,   default=32)
     p.add_argument("--max_seq_len",  type=int,   default=512)
-    p.add_argument("--tune_epochs",  type=int,   default=12)
-    p.add_argument("--final_epochs", type=int,   default=24)
+    p.add_argument("--tune_epochs",  type=int,   default=1)
+    p.add_argument("--final_epochs", type=int,   default=1)
     p.add_argument("--patience",     type=int,   default=4)
     p.add_argument("--grad_clip",    type=float, default=1.0)
     p.add_argument("--log_every",    type=int,   default=200)
-    # BPE-level dropout (token regularization during encoding), distinct from model dropout
-    p.add_argument("--bpe_dropout",  type=float, default=0.1)
-    p.add_argument("--vocab_sizes",  type=int,   default=[3000, 4500, 6000], nargs="+")
+    
+    # Kept as fallback, but now overridden by grid search config
+    p.add_argument("--bpe_dropout",  type=float, default=0.1) 
+    p.add_argument("--vocab_sizes",  type=int,   default=[4000,4500,5250,6000], nargs="+")
 
     args = p.parse_args()
 
@@ -66,18 +67,18 @@ def parse_args():
 # ══════════════════════════════════════════════════════════════════════════════
 
 def create_config(lr: float, d_model: int, n_heads: int, n_layers: int, 
-                  weight_tying: bool, dropout: float, weight_decay: float, label: str = "") -> Dict[str, Any]:
+                  weight_tying: bool, dropout: float, weight_decay: float, 
+                  bpe_dropout: float, label: str = "") -> Dict[str, Any]:
     """Helper to generate config dictionaries for grid search.
     vocab_size is intentionally excluded — it is injected at runtime from the tokenizer.
-    max_seq_len and d_head are handled by model.py.
     """
     if d_model % n_heads != 0:
         raise ValueError(f"d_model={d_model} must be divisible by n_heads={n_heads}")
     
     if not label:
         wt = "WT" if weight_tying else "noWT"
-        label = (f"lr={lr:.0e}|d={d_model}|H={n_heads}|L={n_layers}"
-                 f"|{wt}|do={dropout}|wd={weight_decay}")
+        label = (f"lr={lr:.0e}|d={d_model}|L={n_layers}|{wt}|"
+                 f"do={dropout}|wd={weight_decay}|bpe={bpe_dropout}")
         
     return {
         "lr":           lr,
@@ -87,43 +88,39 @@ def create_config(lr: float, d_model: int, n_heads: int, n_layers: int,
         "weight_tying": weight_tying,
         "dropout":      dropout,
         "weight_decay": weight_decay,
+        "bpe_dropout":  bpe_dropout, # Added to track token regularization
         "label":        label,
-        "mode":         "standard",  # Defaulting mode here
+        "mode":         "standard",
     }
 
-# Explicit experiment list — each row isolates one variable so results are interpretable.
+# NEW EXPERIMENTS
 GRID_CONFIGS: List[Dict[str, Any]] = [
-    # ── Baseline: architecture sweep (n_heads=4, lr=1e-3) ────────────────────
-    create_config(lr=1e-3, d_model=128, n_heads=4, n_layers=2, weight_tying=True,  dropout=0.1, weight_decay=0.01, label="arch|d=128|L=2"),
-    create_config(lr=1e-3, d_model=128, n_heads=4, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.01, label="arch|d=128|L=4"),
-    create_config(lr=1e-3, d_model=128, n_heads=4, n_layers=6, weight_tying=True,  dropout=0.1, weight_decay=0.01, label="arch|d=128|L=6"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=2, weight_tying=True,  dropout=0.1, weight_decay=0.01, label="arch|d=256|L=2"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.01, label="arch|d=256|L=4"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=6, weight_tying=True,  dropout=0.1, weight_decay=0.01, label="arch|d=256|L=6"),
+    # ── Baseline (Control) ───────────────────────────────────────────────────
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="baseline|d=256"),
 
-    # ── n_heads sweep (d_head held constant via d_model adjustment) ──────────
-    create_config(lr=1e-3, d_model=128, n_heads=2, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.01, label="heads|d=128|H=2"),
-    create_config(lr=1e-3, d_model=192, n_heads=6, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.01, label="heads|d=192|H=6"),
-    create_config(lr=1e-3, d_model=256, n_heads=2, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.01, label="heads|d=256|H=2"),
-    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.01, label="heads|d=384|H=6"),
+    # ── 1. Weight Tying on Larger Models ─────────────────────────────────────
+    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="wt|d=384|WT"),
+    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=False, dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="wt|d=384|noWT"),
+    create_config(lr=1e-3, d_model=512, n_heads=8, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="wt|d=512|WT"),
+    create_config(lr=1e-3, d_model=512, n_heads=8, n_layers=4, weight_tying=False, dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="wt|d=512|noWT"),
 
-    # ── LR comparison (single challenger against the 1e-3 default) ───────────
-    create_config(lr=5e-4, d_model=128, n_heads=4, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.01, label="lr|lr=5e-4"),
+    # ── 2. Isolate: Normal Dropout (keeping wd=0.01, bpe=0.1 constant) ───────
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.0, weight_decay=0.01, bpe_dropout=0.1, label="drop|do=0.0"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.2, weight_decay=0.01, bpe_dropout=0.1, label="drop|do=0.2"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.3, weight_decay=0.01, bpe_dropout=0.1, label="drop|do=0.3"),
 
-    # ── Weight tying comparison ────────────────────────────────────────────────
-    create_config(lr=1e-3, d_model=128, n_heads=4, n_layers=4, weight_tying=False, dropout=0.1, weight_decay=0.01, label="wt|noWT|d=128"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=False, dropout=0.1, weight_decay=0.01, label="wt|noWT|d=256"),
+    # ── 3. Isolate: Weight Decay (keeping do=0.1, bpe=0.1 constant) ──────────
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.0,  bpe_dropout=0.1, label="wd|wd=0.0"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.05, bpe_dropout=0.1, label="wd|wd=0.05"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.1,  bpe_dropout=0.1, label="wd|wd=0.1"),
 
-    # ── Dropout comparison (model-level) ──────────────────────────────────────
-    create_config(lr=1e-3, d_model=128, n_heads=4, n_layers=4, weight_tying=True,  dropout=0.2, weight_decay=0.01, label="do|do=0.2"),
-    create_config(lr=1e-3, d_model=128, n_heads=4, n_layers=4, weight_tying=True,  dropout=0.3, weight_decay=0.01, label="do|do=0.3"),
+    # ── 4. Isolate: BPE Dropout (keeping do=0.1, wd=0.01 constant) ───────────
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.0, label="bpe|bpe=0.0"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.2, label="bpe|bpe=0.2"),
 
-    # ── Weight decay comparison ────────────────────────────────────────────────
-    create_config(lr=1e-3, d_model=128, n_heads=4, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.1,  label="wd|wd=0.1"),
-
-    # ── Combined: best regularisation guesses for larger model ────────────────
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True,  dropout=0.2, weight_decay=0.01, label="combined|d=256|do=0.2"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True,  dropout=0.3, weight_decay=0.1,  label="combined|d=256|do=0.3|wd=0.1"),
+    # ── 5. Aggressive Learning Rate (3e-3) ───────────────────────────────────
+    create_config(lr=3e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="lr|lr=3e-3|d=256"),
+    create_config(lr=3e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="lr|lr=3e-3|d=384"),
 ]
 
 
@@ -156,6 +153,7 @@ class TextDataset(Dataset):
         self.tokenizer   = tokenizer
         self.pad_id      = PAD_ID  
         self.bpe_dropout = bpe_dropout
+        self.max_seq_len = max_seq_len
         with open(file_path, encoding="utf-8") as f:
             self.lines = [ln.strip() for ln in f if ln.strip()]
 
@@ -330,9 +328,8 @@ class Trainer:
 def run_grid_search(tokenizer, device, args) -> Dict[str, Any]:
     print(f"\n{'='*60}\n  HYPERPARAMETER GRID SEARCH  ({len(GRID_CONFIGS)} configs)\n{'='*60}")
 
-    # Dataloaders are shared across all configs since the tokenizer is fixed here
-    train_dl = TextDataset(args.train_file, tokenizer, args.max_seq_len, bpe_dropout=args.bpe_dropout).build_loader(args.batch_size, shuffle=True)
-    valid_dl = TextDataset(args.valid_file, tokenizer, args.max_seq_len).build_loader(args.batch_size, shuffle=False)
+    # Validation dataloader is shared (validation should never have BPE dropout)
+    valid_dl = TextDataset(args.valid_file, tokenizer, args.max_seq_len, bpe_dropout=0.0).build_loader(args.batch_size, shuffle=False)
 
     all_results: Dict[str, List[float]] = {}
     summary: List[Dict] = []
@@ -342,6 +339,12 @@ def run_grid_search(tokenizer, device, args) -> Dict[str, Any]:
     for i, config in enumerate(GRID_CONFIGS, 1):
         label = config["label"]
         print(f"\n[{i}/{len(GRID_CONFIGS)}] {label}")
+
+        # Re-initialize training dataloader inside the loop to inject the config's BPE dropout
+        current_bpe_dropout = config.get("bpe_dropout", args.bpe_dropout)
+        train_dl = TextDataset(
+            args.train_file, tokenizer, args.max_seq_len, bpe_dropout=current_bpe_dropout
+        ).build_loader(args.batch_size, shuffle=True)
 
         val_hist, _, best_val = Trainer(config, tokenizer.get_vocab_size(), args.tune_epochs, device, args).fit(train_dl, valid_dl)
         all_results[label] = val_hist
@@ -362,7 +365,6 @@ def run_grid_search(tokenizer, device, args) -> Dict[str, Any]:
     _save_plot_data(all_results, "Validation BPC — Grid Search", args.plot_dir / "grid_search_bpc.png")
     _save_plot_data({r["label"]: [r["best_val_bpc"]] for r in summary}, "Grid Search Summary", args.plot_dir / "grid_search_summary.png")
 
-    # Save full summary JSON for offline analysis
     with open(args.plot_dir / "grid_search_summary.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=4)
 
@@ -373,14 +375,16 @@ def run_grid_search(tokenizer, device, args) -> Dict[str, Any]:
 def compare_tokenizers(tok_paths, best_config, device, args) -> Tuple[Dict[str, List[float]], str]:
     print(f"\n{'='*60}\n  TOKENIZER COMPARISON\n{'='*60}")
     results: Dict[str, List[float]] = {}
+    
+    current_bpe_dropout = best_config.get("bpe_dropout", args.bpe_dropout)
 
     for tok_name, tok_path in tok_paths.items():
         tok = BPETokenizer()
         tok.load(str(tok_path))
         print(f"\n── Tokenizer: {tok_name} (vocab_size={tok.get_vocab_size()})")
 
-        train_dl = TextDataset(args.train_file, tok, args.max_seq_len, bpe_dropout=args.bpe_dropout).build_loader(args.batch_size, shuffle=True)
-        valid_dl = TextDataset(args.valid_file, tok, args.max_seq_len).build_loader(args.batch_size, shuffle=False)
+        train_dl = TextDataset(args.train_file, tok, args.max_seq_len, bpe_dropout=current_bpe_dropout).build_loader(args.batch_size, shuffle=True)
+        valid_dl = TextDataset(args.valid_file, tok, args.max_seq_len, bpe_dropout=0.0).build_loader(args.batch_size, shuffle=False)
 
         val_hist, _, _ = Trainer(best_config, tok.get_vocab_size(), args.tune_epochs, device, args).fit(train_dl, valid_dl)
         results[tok_name] = val_hist
@@ -399,9 +403,11 @@ def final_train(best_tok_name, tok_paths, best_config, device, args) -> None:
 
     tok = BPETokenizer()
     tok.load(str(tok_paths[best_tok_name]))
+    
+    current_bpe_dropout = best_config.get("bpe_dropout", args.bpe_dropout)
 
-    train_dl = TextDataset(args.train_file, tok, args.max_seq_len, bpe_dropout=args.bpe_dropout).build_loader(args.batch_size, shuffle=True)
-    valid_dl = TextDataset(args.valid_file, tok, args.max_seq_len).build_loader(args.batch_size, shuffle=False)
+    train_dl = TextDataset(args.train_file, tok, args.max_seq_len, bpe_dropout=current_bpe_dropout).build_loader(args.batch_size, shuffle=True)
+    valid_dl = TextDataset(args.valid_file, tok, args.max_seq_len, bpe_dropout=0.0).build_loader(args.batch_size, shuffle=False)
 
     val_hist, train_hist, _ = Trainer(
         best_config, tok.get_vocab_size(), args.final_epochs, device, args,
@@ -432,8 +438,8 @@ if __name__ == "__main__":
     # ── Tokenizers ────────────────────────────────────────────────────────────
     tok_paths = train_tokenizers(args.tok_dir, args.corpus_file, args.vocab_sizes)
 
-    # ── Grid search (uses smallest tokenizer as proxy) ───────────────────────
-    proxy_label = str(min(args.vocab_sizes))
+    # ── Grid search (uses one tokenizer as proxy) ───────────────────────
+    proxy_label = str(4500)
     print(f"\n[INFO] Using tokenizer '{proxy_label}' as proxy for grid search.")
 
     tok_proxy = BPETokenizer()

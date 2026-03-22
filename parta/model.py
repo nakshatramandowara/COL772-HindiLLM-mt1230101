@@ -125,8 +125,9 @@ class LanguageModel(nn.Module):
         self.config = config
         self.d_model = self.config["d_model"]
         
-        self.d_head = self.config["d_head"]
-        self.n_heads = self.d_model// self.d_head
+        
+        self.n_heads = self.config["n_heads"]
+        self.d_head = self.d_model // self.n_heads
         self.n_layers = self.config["n_layers"]
         self.vocab_size = self.config["vocab_size"]
         self.mode = self.config["mode"]

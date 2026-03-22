@@ -1,8 +1,8 @@
 {
     "title": "Tokenizer Comparison",
     "data": {
-        "vocab=1000": [
-            3.490052487691205
+        "vocab=3000": [
+            3.4716974388023267
         ]
     }
 }

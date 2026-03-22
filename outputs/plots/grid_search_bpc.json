@@ -1,8 +1,8 @@
 {
     "title": "Validation BPC \u2014 Grid Search",
     "data": {
-        "arch|d=128|L=2": [
-            3.383566362326358
+        "baseline|d=256": [
+            3.470237393358209
         ]
     }
 }
