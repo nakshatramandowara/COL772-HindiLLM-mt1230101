@@ -1,4 +1,3 @@
-
 import torch
 import torch.nn as nn
 from torch.nn.utils.rnn import pad_sequence
@@ -9,29 +8,38 @@ import math
 
 class PositionalEncoding(nn.Module):
 
-    def __init__(self, d_model, seq_len):
+    def __init__(self, d_head, max_seq_len, base):
         super().__init__()
-        self.d_model= d_model
-        self.seq_len=seq_len
+        self.d_head = d_head
+        self.max_seq_len = max_seq_len
+        self.base = base
 
-        pe=torch.zeros(seq_len,d_model)
-        pos=torch.arange(seq_len,dtype=torch.float).unsqueeze(1) #(seq_len,1)
-        i=torch.arange(d_model,dtype=torch.float)
-        c=torch.log(torch.tensor(10000.0))/d_model
-        even_divide= torch.exp(c*i[0::2])
-        odd_divide=torch.exp(c*(i[1::2]-1))#odd and even case elegantly handled
+        i = torch.arange(0, self.d_head).float()        # [0, 1, 2, ..., d_head-1]
+        theta = (1.0 / (base ** (2*(i//2) / self.d_head))).unsqueeze(1)          # [1.0,1.0, 0.01,0.01, ..., 1e-6]
+        #dim theta = (d_head, 1)
+        m = torch.arange(self.max_seq_len, dtype=torch.float).unsqueeze(1) #(seq_len,1)
+        rope = m @ theta.T #(seq_len, d_head)
+        freqs_cos = torch.cos(rope) #(seq_len, d_head)
+        freqs_sin = torch.sin(rope) #(seq_len, d_head)
+
+        self.register_buffer('rope', rope)
+        self.register_buffer('freqs_cos', freqs_cos)
+        self.register_buffer('freqs_sin', freqs_sin)
+
+    def forward(self, x):
+        #x is (B,n_head,L,d_head) as x is query or key vector
+        cos = self.freqs_cos.unsqueeze(0).unsqueeze(1) #(1,1,seq_len,d_head)
+        sin = self.freqs_sin.unsqueeze(0).unsqueeze(1) #(1,1,seq_len,d_head)
+
+        x1, x2 = x[..., 0::2], x[..., 1::2]
+        x_rot = torch.stack([-x2, x1], dim=-1).flatten(-2)
+
+        return x * cos[:, :, :x.shape[2], :] + x_rot * sin[:, :, :x.shape[2], :]
        
-        pe[:, 0 ::2]= torch.sin(pos/even_divide.unsqueeze(0)) #(seq_len,1)/(1,d_model) is broadcasted as (seq_len,d_model)
-        pe[:, 1::2] = torch.cos(pos/odd_divide.unsqueeze(0))
-        pe = pe.unsqueeze(0) #first dim of input will be batch size 
-        self.register_buffer('pe',pe)
-    
-    def forward(self,x):
-        return x + self.pe[:, 0:x.shape[1],:].requires_grad_(False)#truncate pe to sequence length of x as x is of shape (batch_sz, seq_len,d_model)
 
 
 class MultiHeadAttention(nn.Module):
-    def __init__(self, n_heads, d_model, d_head, mode="standard", tau=0):
+    def __init__(self, n_heads, d_model, d_head, pos_encoding, mode="standard", tau=0):
         super().__init__()
         self.n_heads = n_heads
         self.d_model = d_model
@@ -39,6 +47,7 @@ class MultiHeadAttention(nn.Module):
         self.d_inner = n_heads * d_head
         self.mode = mode
         self.tau = tau
+        self.pos_encoding = pos_encoding
         
         self.W_Q = nn.Parameter(torch.zeros(self.d_inner, self.d_model))
         self.W_K = nn.Parameter(torch.zeros(self.d_inner, self.d_model))
@@ -48,13 +57,13 @@ class MultiHeadAttention(nn.Module):
     def forward(self, x, attention_mask):
         B, L, _ = x.size()
     
-        # each is (B, L, n_heads, d_head) 
-        Q = (x @ self.W_Q.T).view(B, L, self.n_heads, self.d_head)
-        K = (x @ self.W_K.T).view(B, L, self.n_heads, self.d_head)
-        V = (x @ self.W_V.T).view(B, L, self.n_heads, self.d_head)
-    
-        # einsum: for each batch and head, compute (L,d_head)@(d_head,L) = (L,L)
-        S = torch.einsum('blnd,bjnd->bnlj', Q, K) / math.sqrt(self.d_head)  # (B, n_heads, L, L)
+        Q = (x @ self.W_Q.T).view(B, L, self.n_heads, self.d_head).transpose(1, 2) # (B, n_heads, L, d_head)
+        K = (x @ self.W_K.T).view(B, L, self.n_heads, self.d_head).transpose(1, 2) # (B, n_heads, L, d_head)
+        V = (x @ self.W_V.T).view(B, L, self.n_heads, self.d_head).transpose(1, 2) # (B, n_heads, L, d_head)
+        Q = self.pos_encoding(Q)
+        K = self.pos_encoding(K)
+
+        S = Q @ K.transpose(-2, -1) / math.sqrt(self.d_head)  # (B, n_heads, L, L)
     
         if self.mode == "tanh-clipped":
             S = self.tau * torch.tanh(S)
@@ -65,11 +74,11 @@ class MultiHeadAttention(nn.Module):
     
         Attn = torch.softmax(S, dim=-1)  # (B, n_heads, L, L)
     
-        # einsum: weighted sum of V
-        out = torch.einsum('bnij,bjnd->bind', Attn, V)  # (B, L, n_heads, d_head)
+        # weighted sum of V
+        out = Attn @ V  # (B, n_heads, L, d_head)
         
-        # merge heads from (B, L, n_heads, d_head) to (B,L,d_inner)
-        out = out.contiguous().view(B, L, self.d_inner)
+        # merge heads from (B, n_heads, L, d_head) to (B, L, d_inner)
+        out = out.transpose(1, 2).contiguous().view(B, L, self.d_inner)
         
         return out @ self.W_O.T
         # return torch.concat([head(X, total_mask) for head in self.heads], dim=-1) @ self.W_O
@@ -78,27 +87,27 @@ class MultiHeadAttention(nn.Module):
 
 
 class TransformerBlock(nn.Module):
-    def __init__(self,d_model,n_heads,d_head,mode,tau):
+    def __init__(self, d_model, n_heads, d_head, pos_encoding, mode, tau):
         super().__init__()
-        self.layer_norm1=nn.LayerNorm(d_model)
-        self.layer_norm2=nn.LayerNorm(d_model)
-        self.attention=MultiHeadAttention(n_heads,d_model,d_head,mode,tau)
+        self.layer_norm1 = nn.LayerNorm(d_model)
+        self.layer_norm2 = nn.LayerNorm(d_model)
+        self.attention = MultiHeadAttention(n_heads, d_model, d_head, pos_encoding, mode, tau)
         self.W_up   = nn.Parameter(torch.zeros(d_model, 4*d_model))  # [128, 512]
         self.b_up   = nn.Parameter(torch.zeros(4*d_model))
         self.W_down = nn.Parameter(torch.zeros(4*d_model, d_model)) # [512, 128]
         self.b_down = nn.Parameter(torch.zeros(d_model))
 
     def forward(self, X, padding_mask):
-        X_norm=self.layer_norm1(X)
-        Z1=self.attention(X_norm,padding_mask)
-        Z=Z1+X
-        Z_norm=self.layer_norm2(Z)
+        X_norm = self.layer_norm1(X)
+        Z1 = self.attention(X_norm, padding_mask)
+        Z = Z1 + X
+        Z_norm = self.layer_norm2(Z)
        
-        Z_norm=nn.functional.gelu(Z_norm @ self.W_up + self.b_up)
+        Z_norm = nn.functional.gelu(Z_norm @ self.W_up + self.b_up)
 
-        Z2 = Z_norm @ self.W_down + self. b_down
+        Z2 = Z_norm @ self.W_down + self.b_down
    
-        return Z+Z2
+        return Z + Z2
        
         
 class LanguageModel(nn.Module):
@@ -116,12 +125,13 @@ class LanguageModel(nn.Module):
         self.vocab_size = self.config["vocab_size"]
         self.mode = self.config["mode"]
         self.tau = self.config.get("tau", 0) if self.mode == "tanh-clipped" else 0
-        
+        self.base = self.config.get("base", 20000)
+        self.max_seq_len = self.config.get("max_seq_len", 512)
         # 1. Define ALL layers here so PyTorch registers their parameters
         self.embedding = nn.Embedding(self.vocab_size, self.d_model)
-        self.pos_encoding = PositionalEncoding(self.d_model, 512) # Assuming max seq_len 512
+        self.pos_encoding = PositionalEncoding(self.d_head, self.max_seq_len, base=self.base)
         self.blocks = nn.ModuleList([
-            TransformerBlock(self.d_model, self.n_heads, self.d_head, self.mode, self.tau) 
+            TransformerBlock(self.d_model, self.n_heads, self.d_head, self.pos_encoding, self.mode, self.tau) 
             for _ in range(self.n_layers)
         ])
         self.layer_norm_final = nn.LayerNorm(self.d_model)
@@ -159,30 +169,30 @@ class LanguageModel(nn.Module):
         """
         
         
-        self.embedding=nn.Embedding.from_pretrained(weights["W_vocab"].T)
+        self.embedding = nn.Embedding.from_pretrained(weights["W_vocab"].T)
         # self.embedding = nn.Embedding.from_pretrained(weights["W_vocab"], freeze=False)
-        self.unembedding=nn.Linear(self.d_model ,self.vocab_size, bias =False)
-        self.unembedding.weight=nn.Parameter(weights["W_devocab"].T)
+        self.unembedding = nn.Linear(self.d_model, self.vocab_size, bias=False)
+        self.unembedding.weight = nn.Parameter(weights["W_devocab"].T)
 
-        for l,block in enumerate(self.blocks):
+        for l, block in enumerate(self.blocks):
 
-            block.layer_norm1.weight=nn.Parameter(weights[f"gamma_{l+1}_1"])#l+1 due to 1 indexing
-            block.layer_norm2.weight=nn.Parameter(weights[f"gamma_{l+1}_2"])
-            block.layer_norm1.bias=nn.Parameter(weights[f"beta_{l+1}_1"])#l+1 due to 1 indexing
-            block.layer_norm2.bias=nn.Parameter(weights[f"beta_{l+1}_2"])
+            block.layer_norm1.weight = nn.Parameter(weights[f"gamma_{l+1}_1"]) #l+1 due to 1 indexing
+            block.layer_norm2.weight = nn.Parameter(weights[f"gamma_{l+1}_2"])
+            block.layer_norm1.bias = nn.Parameter(weights[f"beta_{l+1}_1"]) #l+1 due to 1 indexing
+            block.layer_norm2.bias = nn.Parameter(weights[f"beta_{l+1}_2"])
             block.W_up   = nn.Parameter(weights[f"W_{l+1}_up"])
             block.b_up   = nn.Parameter(weights[f"b_{l+1}_up"])
             block.W_down = nn.Parameter(weights[f"W_{l+1}_down"])
             block.b_down = nn.Parameter(weights[f"b_{l+1}_down"])
-            block.attention.W_O=nn.Parameter(weights[f"W_{l+1}_O"].T)
+            block.attention.W_O = nn.Parameter(weights[f"W_{l+1}_O"].T)
 
             
-            block.attention.W_Q = nn.Parameter((torch.cat([weights[f"W_{l+1}_Q_{j+1}"] for j in range(self.n_heads)],dim=0)).T)
-            block.attention.W_K = nn.Parameter((torch.cat([weights[f"W_{l+1}_K_{j+1}"] for j in range(self.n_heads)],dim=0)).T)
-            block.attention.W_V = nn.Parameter((torch.cat([weights[f"W_{l+1}_V_{j+1}"] for j in range(self.n_heads)],dim=0)).T)
+            block.attention.W_Q = nn.Parameter((torch.cat([weights[f"W_{l+1}_Q_{j+1}"] for j in range(self.n_heads)], dim=0)).T)
+            block.attention.W_K = nn.Parameter((torch.cat([weights[f"W_{l+1}_K_{j+1}"] for j in range(self.n_heads)], dim=0)).T)
+            block.attention.W_V = nn.Parameter((torch.cat([weights[f"W_{l+1}_V_{j+1}"] for j in range(self.n_heads)], dim=0)).T)
 
-        self.layer_norm_final=nn.LayerNorm(self.d_model)
-        self.layer_norm_final.weight= nn.Parameter(weights[f"gamma_final"])
+        self.layer_norm_final = nn.LayerNorm(self.d_model)
+        self.layer_norm_final.weight = nn.Parameter(weights[f"gamma_final"])
         self.layer_norm_final.bias = nn.Parameter(weights[f"beta_final"])
         return
         
@@ -201,16 +211,16 @@ class LanguageModel(nn.Module):
             - A tensor of shape (batch_size, sequence_len, vocab_size) containing the logits for each token in the vocabulary.
             Logits are the raw, unnormalized scores output by the model, which can be converted to probabilities using a softmax function.
         """
-        padding_mask=attention_mask
-        X=self.embedding(input_ids)
-        X=self.pos_encoding(X)
+        padding_mask = attention_mask
+        X = self.embedding(input_ids)
+        # X=self.pos_encoding(X)
 
       
-        for i,block in enumerate(self.blocks):
-            X=block(X,padding_mask)
+        for i, block in enumerate(self.blocks):
+            X = block(X, padding_mask)
 
         #Now final layer
-        X_final= self.layer_norm_final(X)
+        X_final = self.layer_norm_final(X)
         return self.unembedding(X_final)
 
         
@@ -241,9 +251,9 @@ def collate_fn(batch: Dict[str, List[torch.Tensor]]) -> Dict[str, torch.Tensor]:
     #batch is a list of sentences, generally 16 sentences but can be less in case of incomplete batch.
     #each sentence is a 1d tensor where each element is the token number
    
-    padded_batch={}
-    padded_batch["input_ids"]=pad_sequence(batch["input_ids"],batch_first=True,padding_value=PAD_ID)
-    padded_batch["attention_mask"]=pad_sequence(batch["attention_mask"],batch_first=True,padding_value=0)
+    padded_batch = {}
+    padded_batch["input_ids"] = pad_sequence(batch["input_ids"], batch_first=True, padding_value=PAD_ID)
+    padded_batch["attention_mask"] = pad_sequence(batch["attention_mask"], batch_first=True, padding_value=0)
 
     return padded_batch
     
