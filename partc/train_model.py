@@ -153,26 +153,19 @@ VOCAB_SIZES = [3000,4500,6000]
 def train_tokenizers(args: argparse.Namespace) -> Dict[str, Path]:
     print(f"\n{'='*60}\n  TOKENIZER TRAINING\n{'='*60}")
     paths = {}
-
+    corpus = args.corpus_file.read_text(encoding="utf-8")    
+    paths[str(vs)] = out_dir
     for vs in VOCAB_SIZES:
         out_dir = args.tok_dir / f"tokenizer_{vs}"
-        if(out_dir.exists()):
-            print(f" \u2713 Tokenizer already exists at {out_dir}, skipping training.")
-            paths[str(vs)] = out_dir
-            continue
-
-        out_dir.mkdir(parents=True, exist_ok=True)
-        print(f"── vocab_size={vs}  →  {out_dir}")
-        
-        tok = BPETokenizer(vocab_size=vs)        
-        with open(args.corpus_file, "r", encoding="utf-8") as f:
-            corpus = f.read()
-        tok.train(corpus)
-        tok.save(str(out_dir))
-
+        if not out_dir.exists():
+            out_dir.mkdir(parents=True, exist_ok=True)
+            tok = BPETokenizer(vocab_size=vs)
+            tok.train(corpus)
+            tok.save(str(out_dir))
         paths[str(vs)] = out_dir
-
     return paths
+
+  
 
 
 # ══════════════════════════════════════════════════════════════════════════════
