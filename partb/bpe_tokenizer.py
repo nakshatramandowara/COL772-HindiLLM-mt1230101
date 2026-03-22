@@ -153,4 +153,10 @@ class BPETokenizer:
         return self.vocab_size
 
     def get_unk_id(self):
+        if self.unk_id is None:
+            raise ValueError("Tokenizer not trained or loaded yet.")
         return self.unk_id
+    def get_pad_id(self):
+        if self.pad_id is None:
+            raise ValueError("Tokenizer not trained or loaded yet.")
+        return self.pad_id

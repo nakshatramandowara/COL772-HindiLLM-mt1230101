@@ -124,14 +124,15 @@ class LanguageModel(nn.Module):
         super().__init__()
         self.config = config
         self.d_model = self.config["d_model"]
-        self.n_heads = self.config["n_heads"]
+        
         self.d_head = self.config["d_head"]
+        self.n_heads = self.d_model// self.d_head
         self.n_layers = self.config["n_layers"]
         self.vocab_size = self.config["vocab_size"]
         self.mode = self.config["mode"]
         self.tau = self.config.get("tau", 0) if self.mode == "tanh-clipped" else 0
         self.base = self.config.get("base", 10000)
-        self.max_seq_len = self.config.get("max_seq_len", 512)
+        self.max_seq_len = 512
         # 1. Define ALL layers here so PyTorch registers their parameters
         self.embedding = nn.Embedding(self.vocab_size, self.d_model)
         self.pos_encoding = PositionalEncoding(self.d_head, self.max_seq_len, base=self.base)
@@ -152,7 +153,8 @@ class LanguageModel(nn.Module):
         for name, param in self.named_parameters():
             if not param.requires_grad:
                 continue
-                
+            if 'embedding' in name:
+                nn.init.normal_(param, mean=0.0, std=0.02)
             # Matrices (like W_Q, W_K, W_V, Linear weights) get Xavier initialization
             if param.dim() >= 2:
                 nn.init.xavier_uniform_(param)
