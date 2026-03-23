@@ -36,17 +36,18 @@ def parse_args():
     p.add_argument("--train_file",   type=Path,  default=ROOT_DIR / "data" / "train.txt")
     p.add_argument("--valid_file",   type=Path,  default=ROOT_DIR / "data" / "valid.txt")
     p.add_argument("--corpus_file",  type=Path,  default=ROOT_DIR / "data" / "tokenizer_corpus.txt")
+    p.add_argument("--tokenizer_path",type=Path, default=None)
     p.add_argument("--batch_size",   type=int,   default=32)
     p.add_argument("--max_seq_len",  type=int,   default=512)
-    p.add_argument("--tune_epochs",  type=int,   default=1)
-    p.add_argument("--final_epochs", type=int,   default=1)
-    p.add_argument("--patience",     type=int,   default=4)
+    p.add_argument("--tune_epochs",  type=int,   default=12)
+    p.add_argument("--final_epochs", type=int,   default=24)
+    p.add_argument("--patience",     type=int,   default=3)
     p.add_argument("--grad_clip",    type=float, default=1.0)
     p.add_argument("--log_every",    type=int,   default=200)
     
     # Kept as fallback, but now overridden by grid search config
     p.add_argument("--bpe_dropout",  type=float, default=0.1) 
-    p.add_argument("--vocab_sizes",  type=int,   default=[4000,4500,5250,6000], nargs="+")
+    p.add_argument("--vocab_sizes",  type=int,   default=[3500,4250,5250], nargs="+")
 
     args = p.parse_args()
 
@@ -96,31 +97,33 @@ def create_config(lr: float, d_model: int, n_heads: int, n_layers: int,
 # NEW EXPERIMENTS
 GRID_CONFIGS: List[Dict[str, Any]] = [
     # ── Baseline (Control) ───────────────────────────────────────────────────
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="baseline|d=256"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="baseline|d=256"),
 
     # ── 1. Weight Tying on Larger Models ─────────────────────────────────────
-    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="wt|d=384|WT"),
-    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=False, dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="wt|d=384|noWT"),
-    create_config(lr=1e-3, d_model=512, n_heads=8, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="wt|d=512|WT"),
-    create_config(lr=1e-3, d_model=512, n_heads=8, n_layers=4, weight_tying=False, dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="wt|d=512|noWT"),
+    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="wt|d=384|WT"),
+    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=False, dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="wt|d=384|noWT"),
+    create_config(lr=1e-3, d_model=512, n_heads=8, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="wt|d=512|WT"),
+    create_config(lr=1e-3, d_model=512, n_heads=8, n_layers=4, weight_tying=False, dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="wt|d=512|noWT"),
 
     # ── 2. Isolate: Normal Dropout (keeping wd=0.01, bpe=0.1 constant) ───────
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.0, weight_decay=0.01, bpe_dropout=0.1, label="drop|do=0.0"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.2, weight_decay=0.01, bpe_dropout=0.1, label="drop|do=0.2"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.3, weight_decay=0.01, bpe_dropout=0.1, label="drop|do=0.3"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.0, weight_decay=0.01, bpe_dropout=0, label="drop|do=0.0"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.2, weight_decay=0.01, bpe_dropout=0, label="drop|do=0.2"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.3, weight_decay=0.01, bpe_dropout=0, label="drop|do=0.3"),
 
     # ── 3. Isolate: Weight Decay (keeping do=0.1, bpe=0.1 constant) ──────────
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.0,  bpe_dropout=0.1, label="wd|wd=0.0"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.05, bpe_dropout=0.1, label="wd|wd=0.05"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.1,  bpe_dropout=0.1, label="wd|wd=0.1"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.0,  bpe_dropout=0, label="wd|wd=0.0"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.05, bpe_dropout=0, label="wd|wd=0.05"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.1,  bpe_dropout=0., label="wd|wd=0.1"),
 
     # ── 4. Isolate: BPE Dropout (keeping do=0.1, wd=0.01 constant) ───────────
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.0, label="bpe|bpe=0.0"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.2, label="bpe|bpe=0.2"),
+    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.0, label="bpe|bpe=0.0"),
+    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.2, label="bpe|bpe=0.2"),
+    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="bpe|bpe=0.2"),
+
 
     # ── 5. Aggressive Learning Rate (3e-3) ───────────────────────────────────
-    create_config(lr=3e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="lr|lr=3e-3|d=256"),
-    create_config(lr=3e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="lr|lr=3e-3|d=384"),
+    create_config(lr=5e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="lr|lr=3e-3|d=256"),
+    create_config(lr=5e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="lr|lr=3e-3|d=384"),
 ]
 
 
@@ -137,8 +140,8 @@ def train_tokenizers(output_dir, corpus_path, vocab_sizes):
         if save_path.exists():
             print("    tokenizer already exists, skipping training.")
         else:
-            tok = BPETokenizer()
-            tok.train(corpus, vs)
+            tok = BPETokenizer(vs)
+            tok.train(corpus)
             tok.save(save_path)
         tok_paths[str(vs)] = save_path
     return tok_paths
@@ -438,8 +441,8 @@ if __name__ == "__main__":
     # ── Tokenizers ────────────────────────────────────────────────────────────
     tok_paths = train_tokenizers(args.tok_dir, args.corpus_file, args.vocab_sizes)
 
-    # ── Grid search (uses one tokenizer as proxy) ───────────────────────
-    proxy_label = str(4500)
+    # ── Grid search (uses smallest tokenizer as proxy) ───────────────────────
+    proxy_label = str(args.vocab_sizes[0])
     print(f"\n[INFO] Using tokenizer '{proxy_label}' as proxy for grid search.")
 
     tok_proxy = BPETokenizer()
