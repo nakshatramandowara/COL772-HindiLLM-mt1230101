@@ -1,6 +1,9 @@
+import os
+import argparse
+import torch
+
 from partb.bpe_tokenizer import BPETokenizer
 from parta.model import LanguageModel, collate_fn
-import torch
 
 print("This script checks whether your model and tokenizer are compatible with the expected format for the assignment.")
 print("Make sure to implement the load_model_and_tokenizer function to load your trained model and tokenizer from the checkpoint directory, and ensure that your model and tokenizer are compatible with the check_format function.")
@@ -11,21 +14,18 @@ def load_model_and_tokenizer(model_path, tokenizer_path):
     """
     tok = BPETokenizer()
     tok.load(tokenizer_path)
-    vocab_size = tok.get_vocab_size()  # same as what training used
-
-    ckpt = torch.load(model_path, map_location="cpu")
-   # already a plain dict, matches build_model() exactly
-
+    
+    ckpt = torch.load(os.path.join(model_path, "best_model.pt"), map_location="cpu")
     
     model = LanguageModel(ckpt["config"])
+    model.load_state_dict(ckpt["model_state"])
     
-    # model.load_state_dict(ckpt["model_state"])
     model.eval()
     
     return model, tok
-    
 
     
+
 def check_format(model, tokenizer, texts):
     """
     Hands-off. This function checks whether your model, tokenizer and collate_fn are compatible with the expected format for the assignment.
@@ -41,7 +41,6 @@ def check_format(model, tokenizer, texts):
     model.eval()
 
     input_ids = [tokenizer.encode(text) for text in texts]
-    print(input_ids)
     assert all(isinstance(ids, list) for ids in input_ids), "Tokenizer encode method should return a list of token IDs for each input text."
     attention_masks = [[1] * len(ids) for ids in input_ids]
     input_ids = [torch.tensor(ids) for ids in input_ids]
@@ -60,16 +59,14 @@ def check_format(model, tokenizer, texts):
 
     with torch.no_grad():
         logits = model(padded_input_ids, padded_attention_mask)
-        print(logits.shape)
-        print(logits)
         assert isinstance(logits, torch.Tensor), "Model should return logits as a PyTorch tensor."
         assert logits.shape[0] == len(texts), "Logits batch size should match the number of input texts."
         assert logits.shape[1] == max(len(ids) for ids in input_ids), "Logits sequence length should match the longest input text after padding."
         assert logits.shape[2] == tokenizer.get_vocab_size(), "Logits vocabulary size should match the tokenizer's vocabulary size."
 
 
+
 if __name__ == "__main__":
-    import argparse
     parser = argparse.ArgumentParser(description="Check model and tokenizer format")
     parser.add_argument('--model_path', type=str, required=True, help='Path to the model checkpoint directory')
     parser.add_argument('--tokenizer_path', type=str, required=True, help='Path to the tokenizer checkpoint directory')
@@ -85,4 +82,4 @@ if __name__ == "__main__":
     ]
 
     check_format(model, tokenizer, texts)
-    print("Model and tokenizer format check passed successfully!")
+    print("\nModel and tokenizer format check passed successfully!")
