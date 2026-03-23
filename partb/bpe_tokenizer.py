@@ -11,7 +11,7 @@ class BPETokenizer:
         self.special_tokens = special_tokens
 
         # matches hindi text, whitespace-prefixed words, and everything else
-        self.pat = re.compile(r'\s*[^\s]+')
+        self.pat = re.compile(r'\s*\w+|\s*[^\w\s]+')
 
     def get_stats(self, chunks):
         counts = {}
