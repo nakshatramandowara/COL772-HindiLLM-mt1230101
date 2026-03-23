@@ -49,7 +49,8 @@ class MultiHeadAttention(nn.Module):
         self.tau = tau
         self.pos_encoding = pos_encoding
         self.dropout = nn.Dropout(0.1)  #added dropout
-
+        self.q_norm= nn.LayerNorm(self.d_head)  #added layer norm for query
+        self.k_norm= nn.LayerNorm(self.d_head)  #added layer norm for key
         
         self.W_Q = nn.Parameter(torch.zeros(self.d_inner, self.d_model))
         self.W_K = nn.Parameter(torch.zeros(self.d_inner, self.d_model))
@@ -62,8 +63,9 @@ class MultiHeadAttention(nn.Module):
         Q = (x @ self.W_Q.T).view(B, L, self.n_heads, self.d_head).transpose(1, 2) # (B, n_heads, L, d_head)
         K = (x @ self.W_K.T).view(B, L, self.n_heads, self.d_head).transpose(1, 2) # (B, n_heads, L, d_head)
         V = (x @ self.W_V.T).view(B, L, self.n_heads, self.d_head).transpose(1, 2) # (B, n_heads, L, d_head)
-        Q = self.pos_encoding(Q)
-        K = self.pos_encoding(K)
+       
+        Q = self.pos_encoding(self.q_norm(Q))
+        K = self.pos_encoding(self.k_norm(K))
 
         S = Q @ K.transpose(-2, -1) / math.sqrt(self.d_head)  # (B, n_heads, L, L)
     
@@ -134,7 +136,7 @@ class LanguageModel(nn.Module):
         self.tau = self.config.get("tau", 0) if self.mode == "tanh-clipped" else 0
         self.base = self.config.get("base", 10000)
         self.max_seq_len = 512
-        # 1. Define ALL layers here so PyTorch registers their parameters
+        # Define ALL layers here so PyTorch registers their parameters
         self.embedding = nn.Embedding(self.vocab_size, self.d_model)
         self.pos_encoding = PositionalEncoding(self.d_head, self.max_seq_len, base=self.base)
         self.blocks = nn.ModuleList([
