@@ -47,7 +47,7 @@ def parse_args():
     
     # Kept as fallback, but now overridden by grid search config
     p.add_argument("--bpe_dropout",  type=float, default=0.1) 
-    p.add_argument("--vocab_sizes",  type=int,   default=[3500,4250,5250], nargs="+")
+    p.add_argument("--vocab_sizes",  type=int,   default=[3000], nargs="+")
 
     args = p.parse_args()
 
@@ -97,33 +97,24 @@ def create_config(lr: float, d_model: int, n_heads: int, n_layers: int,
 # NEW EXPERIMENTS
 GRID_CONFIGS: List[Dict[str, Any]] = [
     # ── Baseline (Control) ───────────────────────────────────────────────────
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="baseline|d=256"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.1, bpe_dropout=0, label="baseline|d=256|do=0.1"),
 
-    # ── 1. Weight Tying on Larger Models ─────────────────────────────────────
-    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="wt|d=384|WT"),
-    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=False, dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="wt|d=384|noWT"),
-    create_config(lr=1e-3, d_model=512, n_heads=8, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="wt|d=512|WT"),
-    create_config(lr=1e-3, d_model=512, n_heads=8, n_layers=4, weight_tying=False, dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="wt|d=512|noWT"),
-
-    # ── 2. Isolate: Normal Dropout (keeping wd=0.01, bpe=0.1 constant) ───────
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.0, weight_decay=0.01, bpe_dropout=0, label="drop|do=0.0"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.2, weight_decay=0.01, bpe_dropout=0, label="drop|do=0.2"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.3, weight_decay=0.01, bpe_dropout=0, label="drop|do=0.3"),
-
-    # ── 3. Isolate: Weight Decay (keeping do=0.1, bpe=0.1 constant) ──────────
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.0,  bpe_dropout=0, label="wd|wd=0.0"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.05, bpe_dropout=0, label="wd|wd=0.05"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.1,  bpe_dropout=0., label="wd|wd=0.1"),
-
-    # ── 4. Isolate: BPE Dropout (keeping do=0.1, wd=0.01 constant) ───────────
-    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.0, label="bpe|bpe=0.0"),
-    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.2, label="bpe|bpe=0.2"),
-    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0.1, label="bpe|bpe=0.2"),
+    # create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.3, weight_decay=0.1, bpe_dropout=0.05, label="baseline|d=256|do=0.3"),
+    # create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=6, weight_tying=True, dropout=0.3, weight_decay=0.1, bpe_dropout=0.05, label="baseline|d=256|do=0.3,L=6"),
 
 
-    # ── 5. Aggressive Learning Rate (3e-3) ───────────────────────────────────
-    create_config(lr=5e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="lr|lr=3e-3|d=256"),
-    create_config(lr=5e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="lr|lr=3e-3|d=384"),
+
+    # # ── 1. Weight Tying on Larger Models ─────────────────────────────────────
+    # # create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.1, bpe_dropout=0, label="wt|d=384|do=0.1"),
+    # create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True,  dropout=0.3, weight_decay=0.1, bpe_dropout=0.05, label="wt|d=384|do=0.3"),
+
+    # create_config(lr=2*1e-3, d_model=512, n_heads=8, n_layers=4, weight_tying=True,  dropout=0.3, weight_decay=0.1, bpe_dropout=0.05, label="wt|d=512|do=0.3"),
+
+    # # ── 4. Isolate: BPE Dropout (keeping do=0.1, wd=0.01 constant) ───────────
+    # create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True, dropout=0.3, weight_decay=0.1, bpe_dropout=0.0, label="bpe|bpe=0.0"),
+    # create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True, dropout=0.3, weight_decay=0.1, bpe_dropout=0.1, label="bpe|bpe=0.1"),
+
+
 ]
 
 
@@ -131,9 +122,14 @@ GRID_CONFIGS: List[Dict[str, Any]] = [
 # TOKENIZERS
 # ══════════════════════════════════════════════════════════════════════════════
 
-def train_tokenizers(output_dir, corpus_path, vocab_sizes):
+def train_tokenizers(output_dir, corpus_path, train_path, vocab_sizes):
     tok_paths = {}
-    corpus = corpus_path.read_text(encoding="utf-8")
+    
+    # Read and combine both files
+    corpus_text = corpus_path.read_text(encoding="utf-8")
+    train_text = train_path.read_text(encoding="utf-8")
+    combined_corpus = corpus_text + "\n" + train_text[:len(train_text) // 10]  
+    print(len(combined_corpus.splitlines()), "lines in combined corpus for tokenizer training.")
     for vs in vocab_sizes:
         print(f"  • Training tokenizer with vocab size {vs}...")
         save_path = output_dir / f"tokenizer_{vs}"
@@ -141,7 +137,7 @@ def train_tokenizers(output_dir, corpus_path, vocab_sizes):
             print("    tokenizer already exists, skipping training.")
         else:
             tok = BPETokenizer(vs)
-            tok.train(corpus)
+            tok.train(combined_corpus)  # Train on the combined text
             tok.save(save_path)
         tok_paths[str(vs)] = save_path
     return tok_paths
@@ -439,7 +435,7 @@ if __name__ == "__main__":
     print(f"Device: {device} | Repo: {ROOT_DIR}")
 
     # ── Tokenizers ────────────────────────────────────────────────────────────
-    tok_paths = train_tokenizers(args.tok_dir, args.corpus_file, args.vocab_sizes)
+    tok_paths = train_tokenizers(args.tok_dir, args.corpus_file,args.train_file ,args.vocab_sizes)
 
     # ── Grid search (uses smallest tokenizer as proxy) ───────────────────────
     proxy_label = str(args.vocab_sizes[0])
