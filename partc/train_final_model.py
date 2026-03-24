@@ -453,10 +453,10 @@ if __name__ == "__main__":
     tok_proxy = BPETokenizer()
     tok_proxy.load(str(tok_paths[proxy_label]))
 
-    best_config = GRID_CONFIGS[0]
+    best_config = run_grid_search(tok_proxy, device, args)
 
-    # # ── Tokenizer comparison ─────────────────────────────────────────────────
-    # _, best_tok_name = compare_tokenizers(tok_paths, best_config, device, args)
+    # ── Tokenizer comparison ─────────────────────────────────────────────────
+    _, best_tok_name = compare_tokenizers(tok_paths, best_config, device, args)
 
     # ── Final training ────────────────────────────────────────────────────────
-    final_train(str(3000), tok_paths, best_config, device, args)
+    final_train(best_tok_name, tok_paths, best_config, device, args)
