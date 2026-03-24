@@ -25,7 +25,7 @@ class BPETokenizer:
 
     def train(self, corpus):
         if isinstance(corpus, list):
-            corpus = " ".join(corpus)
+            corpus = "".join(corpus)
 
         chunks = self.pat.findall(corpus)
         unique_chars = list(set("".join(chunks)))
