@@ -28,7 +28,7 @@ class BPETokenizer:
             corpus = " ".join(corpus)
 
         chunks = self.pat.findall(corpus)
-        unique_chars = list(set("".join(chunks)))
+        unique_chars = list(set(" ".join(chunks)))
 
         self.decoding = self.special_tokens + unique_chars
         self.initial_vocab_size = len(self.decoding)
