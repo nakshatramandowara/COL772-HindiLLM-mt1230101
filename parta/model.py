@@ -67,20 +67,43 @@ class MultiHeadAttention(nn.Module):
         # K=self.k_norm(K)  # Apply layer norm to K
         Q = self.pos_encoding(Q)
         K = self.pos_encoding(K)
-
-        S = Q @ K.transpose(-2, -1) / math.sqrt(self.d_head)  # (B, n_heads, L, L)
-    
-        if self.mode == "tanh-clipped":
+        if self.mode == "standard":
+            # 1. Create a boolean mask combining the Causal Triangle and Padding
+            causal_mask = torch.ones((L, L), device=x.device, dtype=torch.bool).tril()
+            pad_mask = (attention_mask == 1).view(B, 1, 1, L)
+            combined_mask = causal_mask & pad_mask
+            
+            # 2. Use Native PyTorch Attention (Automatically routes to FlashAttention/Memory-Efficient Attention)
+            out = torch.nn.functional.scaled_dot_product_attention(
+                Q, K, V, 
+                attn_mask=combined_mask,
+                dropout_p=0.0 # Change to 0.1 if you want attention dropout
+            )
+            
+        else:
+            # Fallback for "tanh-clipped" (Custom math forces us to use manual attention)
+            S = Q @ K.transpose(-2, -1) / math.sqrt(self.d_head)
             S = self.tau * torch.tanh(S)
+            
+            M = torch.triu(torch.full((L, L), float('-inf'), device=x.device), diagonal=1)
+            S = S + M.unsqueeze(0).unsqueeze(0)
+            S = S.masked_fill((attention_mask == 0).view(B, 1, 1, L), float('-inf'))
+            
+            Attn = torch.softmax(S, dim=-1)
+            out = Attn @ V
+        # S = Q @ K.transpose(-2, -1) / math.sqrt(self.d_head)  # (B, n_heads, L, L)
     
-        M = torch.triu(torch.full((L, L), float('-inf'), device=x.device), diagonal=1)
-        S = S + M.unsqueeze(0).unsqueeze(0)
-        S = S.masked_fill((attention_mask == 0).view(B, 1, 1, L), float('-inf'))
+        # if self.mode == "tanh-clipped":
+        #     S = self.tau * torch.tanh(S)
     
-        Attn = torch.softmax(S, dim=-1)  # (B, n_heads, L, L)
+        # M = torch.triu(torch.full((L, L), float('-inf'), device=x.device), diagonal=1)
+        # S = S + M.unsqueeze(0).unsqueeze(0)
+        # S = S.masked_fill((attention_mask == 0).view(B, 1, 1, L), float('-inf'))
     
-        # weighted sum of V
-        out = Attn @ V  # (B, n_heads, L, d_head)
+        # Attn = torch.softmax(S, dim=-1)  # (B, n_heads, L, L)
+    
+        # # weighted sum of V
+        # out = Attn @ V  # (B, n_heads, L, d_head)
         
         # merge heads from (B, n_heads, L, d_head) to (B, L, d_inner)
         out = out.transpose(1, 2).contiguous().view(B, L, self.d_inner)
