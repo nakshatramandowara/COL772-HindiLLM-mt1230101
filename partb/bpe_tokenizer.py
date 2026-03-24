@@ -139,8 +139,8 @@ class BPETokenizer:
         return "".join(decoded_text)
 
     def save(self, filepath):
-        if os.path.isdir(filepath):
-            filepath = os.path.join(filepath, "tokenizer.json")
+        os.makedirs(filepath, exist_ok=True)  # create dir if doesn't exist
+        filepath = os.path.join(filepath, "tokenizer.json")
         data = {
             "vocab_size": self.vocab_size,
             "initial_vocab_size": self.initial_vocab_size,
