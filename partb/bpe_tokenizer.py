@@ -16,11 +16,12 @@ class BPETokenizer:
         # self.pat = re.compile(r'\s*\w+|\s*[^\w\s]+')
         self.pat = re.compile(r'\s*[^\s]+')
 
-    def get_stats(self, chunks):
+    # get_stats needs to accept {tuple: count} dict
+    def get_stats(self, chunks_dict):
         counts = Counter()
-        for chunk in chunks:
-            # zip creates the (char_i, char_i+1) pairs instantly
-            counts.update(zip(chunk[:-1], chunk[1:]))
+        for chunk, freq in chunks_dict.items():
+            for pair in zip(chunk[:-1], chunk[1:]):
+                counts[pair] += freq
         return dict(counts)
 
     def train(self, corpus):
@@ -41,10 +42,17 @@ class BPETokenizer:
         self.eos_id = self.encoding["<EOS>"]
         self.merges = []
 
-        int_chunks = [[self.encoding[char] for char in chunk] for chunk in chunks]
+        chunk_counts = Counter(chunks)
+
+        # use tuples as keys, aggregate duplicates
+        int_chunks = {}
+        for chunk, count in chunk_counts.items():
+            key = tuple(self.encoding[char] for char in chunk)
+            int_chunks[key] = int_chunks.get(key, 0) + count
+
         self.pair_counts = self.get_stats(int_chunks)
 
-        while(curr_vocab_size < self.vocab_size):
+        while curr_vocab_size < self.vocab_size:
             if not self.pair_counts:
                 break
             max_freq_pair = max(self.pair_counts, key=self.pair_counts.get)
@@ -53,22 +61,35 @@ class BPETokenizer:
             self.encoding[max_freq_pair] = curr_vocab_size
             self.decoding.append(self.decoding[max_freq_pair[0]] + self.decoding[max_freq_pair[1]])
             self.merges.append(max_freq_pair)
-            int_chunks = [self.merge(max_freq_pair, chunk, update=True) for chunk in int_chunks]
+
+            # Zero out merged pair globally
+            self.pair_counts[max_freq_pair] = 0
+
+            # Merge in each unique chunk, weighted by count
+            new_int_chunks = {}
+            p0, p1 = max_freq_pair
+            for chunk, count in int_chunks.items():
+                if p0 in chunk and p1 in chunk:
+                    merged = tuple(self.merge(max_freq_pair, list(chunk), count=count))
+                else:
+                    merged = chunk
+                new_int_chunks[merged] = new_int_chunks.get(merged, 0) + count
+            int_chunks = new_int_chunks
+
             curr_vocab_size += 1
 
         self.merge_ranks = {pair: i for i, pair in enumerate(self.merges)}
 
-    def merge(self, pair, int_corpus, update=True):
+    def merge(self, pair, int_corpus, update=False, count=1):
         new_corpus = []
         new_id = self.encoding[pair]
-        p0, p1 = pair  # Unpack once here to avoid tuple creation in the loop
+        p0, p1 = pair
         n = len(int_corpus)
         i = 0
 
         # FAST PATH: Used during encode()
         if not update:
             while i < n:
-                # Compare integers directly, no tuple creation
                 if i < n - 1 and int_corpus[i] == p0 and int_corpus[i + 1] == p1:
                     new_corpus.append(new_id)
                     i += 2
@@ -77,29 +98,24 @@ class BPETokenizer:
                     i += 1
             return new_corpus
 
-        # SLOW PATH: Used during train()
-        self.pair_counts[pair] = 0
+        # SLOW PATH: Used during train() — weighted by chunk count
         while i < n:
             if i < n - 1 and int_corpus[i] == p0 and int_corpus[i + 1] == p1:
-                if len(new_corpus) > 0:
-                    # Use local variables to reduce dictionary lookup overhead
-                    prev_token = new_corpus[-1]
-                    self.pair_counts[(prev_token, new_id)] = self.pair_counts.get((prev_token, new_id), 0) + 1
-                    self.pair_counts[(prev_token, p0)] = self.pair_counts.get((prev_token, p0), 0) - 1
-                
+                if new_corpus:
+                    prev = new_corpus[-1]
+                    self.pair_counts[(prev, new_id)] = self.pair_counts.get((prev, new_id), 0) + count
+                    self.pair_counts[(prev, p0)] = self.pair_counts.get((prev, p0), 0) - count
                 if i + 2 < n:
-                    next_token = int_corpus[i + 2]
-                    self.pair_counts[(new_id, next_token)] = self.pair_counts.get((new_id, next_token), 0) + 1
-                    self.pair_counts[(p1, next_token)] = self.pair_counts.get((p1, next_token), 0) - 1
-                
+                    nxt = int_corpus[i + 2]
+                    self.pair_counts[(new_id, nxt)] = self.pair_counts.get((new_id, nxt), 0) + count
+                    self.pair_counts[(p1, nxt)] = self.pair_counts.get((p1, nxt), 0) - count
                 new_corpus.append(new_id)
                 i += 2
             else:
                 new_corpus.append(int_corpus[i])
                 i += 1
-                
-        return new_corpus
 
+        return new_corpus
     def encode(self, text, sos_and_eos=False, fill_to_length=None, dropout=0):
         chunks = self.pat.findall(text)
         ans = []
