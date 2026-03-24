@@ -47,7 +47,7 @@ def parse_args():
     
     # Kept as fallback, but now overridden by grid search config
     p.add_argument("--bpe_dropout",  type=float, default=0.1) 
-    p.add_argument("--vocab_sizes",  type=int,   default=[4500], nargs="+")
+    p.add_argument("--vocab_sizes",  type=int,   default=[3500,4500], nargs="+")
 
     args = p.parse_args()
 
