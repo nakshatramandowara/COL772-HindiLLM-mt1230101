@@ -37,7 +37,7 @@ def parse_args():
     p.add_argument("--tokenizer_path",type=Path, required=True)
     p.add_argument("--batch_size",   type=int,   default=64)
     p.add_argument("--max_seq_len",  type=int,   default=512)
-    p.add_argument("--final_epochs", type=int,   default=16)
+    p.add_argument("--final_epochs", type=int,   default=20)
     p.add_argument("--patience",     type=int,   default=3)
     p.add_argument("--grad_clip",    type=float, default=1.0)
     
@@ -196,7 +196,7 @@ def main(args):
     
     CONFIG = {
         "lr": 1e-3, "d_model": 384, "n_heads": 6, "n_layers": 6,
-        "weight_tying": True, "dropout": 0.12, "weight_decay": 0.3,
+        "weight_tying": True, "dropout": 0.14, "weight_decay": 0.32,
         "bpe_dropout": 0.05, "label": "wt|d=384|wd=0.3", "mode": "standard"
     } 
 
