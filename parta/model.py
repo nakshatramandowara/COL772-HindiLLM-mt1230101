@@ -63,8 +63,8 @@ class MultiHeadAttention(nn.Module):
         Q = (x @ self.W_Q.T).view(B, L, self.n_heads, self.d_head).transpose(1, 2) # (B, n_heads, L, d_head)
         K = (x @ self.W_K.T).view(B, L, self.n_heads, self.d_head).transpose(1, 2) # (B, n_heads, L, d_head)
         V = (x @ self.W_V.T).view(B, L, self.n_heads, self.d_head).transpose(1, 2) # (B, n_heads, L, d_head)
-        Q=self.q_norm(Q)  # Apply layer norm to Q
-        K=self.k_norm(K)  # Apply layer norm to K
+        # Q=self.q_norm(Q)  # Apply layer norm to Q
+        # K=self.k_norm(K)  # Apply layer norm to K
         Q = self.pos_encoding(Q)
         K = self.pos_encoding(K)
         if self.mode == "standard":
