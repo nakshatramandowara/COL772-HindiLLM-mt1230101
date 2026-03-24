@@ -290,9 +290,3 @@ def collate_fn(batch: Dict[str, List[torch.Tensor]]) -> Dict[str, torch.Tensor]:
     padded_batch["attention_mask"] = pad_sequence(batch["attention_mask"], batch_first=True, padding_value=0)
 
     return padded_batch
-    
-# inputs=[torch.arange(k) for k in range(4,7)]
-# masks=[torch.ones_like(x) for x in inputs]
-# custom_batch={"input_ids":  inputs,"attention_mask":masks}
-# print(collate_fn(custom_batch))
-     # raise NotImplementedError("Implement collate_fn as described in assignment document")
