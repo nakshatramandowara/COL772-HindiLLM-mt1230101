@@ -195,7 +195,7 @@ def main(args):
     
     CONFIG = {
         "lr": 1e-3, "d_model": 384, "n_heads": 6, "n_layers": 6,
-        "weight_tying": True, "dropout": 0.12, "weight_decay": 0.33,
+        "weight_tying": True, "dropout": 0.13, "weight_decay": 0.33,
         "bpe_dropout": 0.05, "label": "wt|d=384|wd=0.3", "mode": "standard"
     } 
 
