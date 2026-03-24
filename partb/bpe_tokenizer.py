@@ -2,7 +2,9 @@ import os
 import json    
 from random import random
 import re
+from collections import Counter
 
+    
 class BPETokenizer:
     def __init__(self, vocab_size=None, special_tokens=None):
         self.vocab_size = vocab_size
@@ -14,12 +16,11 @@ class BPETokenizer:
         self.pat = re.compile(r'\s*\w+|\s*[^\w\s]+')
 
     def get_stats(self, chunks):
-        counts = {}
+        counts = Counter()
         for chunk in chunks:
-            for i in range(len(chunk) - 1):
-                pair = (chunk[i], chunk[i + 1])
-                counts[pair] = counts.get(pair, 0) + 1
-        return counts
+            # zip creates the (char_i, char_i+1) pairs instantly
+            counts.update(zip(chunk[:-1], chunk[1:]))
+        return dict(counts)
 
     def train(self, corpus):
         if isinstance(corpus, list):
@@ -58,24 +59,44 @@ class BPETokenizer:
 
     def merge(self, pair, int_corpus, update=True):
         new_corpus = []
-        if update:
-            self.pair_counts[pair] = 0
-        i = 0
         new_id = self.encoding[pair]
-        while(i < len(int_corpus)):
-            if i < len(int_corpus) - 1 and (int_corpus[i], int_corpus[i + 1]) == pair:
-                if update:
-                    if(len(new_corpus) > 0):
-                        self.pair_counts[(new_corpus[-1], new_id)] = self.pair_counts.get((new_corpus[-1], new_id), 0) + 1
-                        self.pair_counts[(new_corpus[-1], int_corpus[i])] = self.pair_counts.get((new_corpus[-1], int_corpus[i]), 0) - 1
-                    if(i + 2 < len(int_corpus)):
-                        self.pair_counts[(new_id, int_corpus[i + 2])] = self.pair_counts.get((new_id, int_corpus[i + 2]), 0) + 1
-                        self.pair_counts[(int_corpus[i + 1], int_corpus[i + 2])] = self.pair_counts.get((int_corpus[i + 1], int_corpus[i + 2]), 0) - 1
+        p0, p1 = pair  # Unpack once here to avoid tuple creation in the loop
+        n = len(int_corpus)
+        i = 0
+
+        # FAST PATH: Used during encode()
+        if not update:
+            while i < n:
+                # Compare integers directly, no tuple creation
+                if i < n - 1 and int_corpus[i] == p0 and int_corpus[i + 1] == p1:
+                    new_corpus.append(new_id)
+                    i += 2
+                else:
+                    new_corpus.append(int_corpus[i])
+                    i += 1
+            return new_corpus
+
+        # SLOW PATH: Used during train()
+        self.pair_counts[pair] = 0
+        while i < n:
+            if i < n - 1 and int_corpus[i] == p0 and int_corpus[i + 1] == p1:
+                if len(new_corpus) > 0:
+                    # Use local variables to reduce dictionary lookup overhead
+                    prev_token = new_corpus[-1]
+                    self.pair_counts[(prev_token, new_id)] = self.pair_counts.get((prev_token, new_id), 0) + 1
+                    self.pair_counts[(prev_token, p0)] = self.pair_counts.get((prev_token, p0), 0) - 1
+                
+                if i + 2 < n:
+                    next_token = int_corpus[i + 2]
+                    self.pair_counts[(new_id, next_token)] = self.pair_counts.get((new_id, next_token), 0) + 1
+                    self.pair_counts[(p1, next_token)] = self.pair_counts.get((p1, next_token), 0) - 1
+                
                 new_corpus.append(new_id)
                 i += 2
             else:
                 new_corpus.append(int_corpus[i])
                 i += 1
+                
         return new_corpus
 
     def encode(self, text, sos_and_eos=False, fill_to_length=None, dropout=0):
@@ -85,14 +106,22 @@ class BPETokenizer:
         for chunk in chunks:
             chunk_ids = [self.encoding.get(char, self.unk_id) for char in chunk]
             while len(chunk_ids) >= 2:
-                # each candidate pair is independently dropped with prob dropout
-                valid = {p: self.merge_ranks[p] for p in zip(chunk_ids[:-1], chunk_ids[1:])
-                if p in self.merge_ranks and (dropout <= 0 or random() > dropout)}
+                pairs = zip(chunk_ids[:-1], chunk_ids[1:])
                 
-                if not valid:
-                    break
+                if dropout == 0:
+                    # Find the minimum rank instantly without building a dictionary
+                    # float('inf') ensures pairs not in merge_ranks are ignored
+                    pair = min(pairs, key=lambda p: self.merge_ranks.get(p, float('inf')))
+                    
+                    if pair not in self.merge_ranks:
+                        break # No valid merges left
+                else:
+                    # Keep your dropout logic, but still avoid the dictionary
+                    valid_pairs = [p for p in pairs if p in self.merge_ranks and random() > dropout]
+                    if not valid_pairs:
+                        break
+                    pair = min(valid_pairs, key=lambda p: self.merge_ranks[p])
                 
-                pair = min(valid, key=valid.get)
                 chunk_ids = self.merge(pair, chunk_ids, update=False)
             ans.extend(chunk_ids)
 
