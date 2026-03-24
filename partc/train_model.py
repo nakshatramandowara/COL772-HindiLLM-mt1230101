@@ -54,7 +54,7 @@ def parse_args():
     out = args.output_dir.resolve() if args.output_dir else (ROOT_DIR / "outputs")
     args.output_dir = out
     args.tok_dir    = out / "tokenizers"
-    args.ckpt_dir   = out / "checkpoints"
+    args.ckpt_dir   = out
     args.plot_dir   = out / "plots"
 
     for d in (args.tok_dir, args.ckpt_dir, args.plot_dir):
