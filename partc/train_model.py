@@ -218,6 +218,7 @@ class Trainer:
         model_cfg["vocab_size"] = vocab_size
 
         self.model = LanguageModel(model_cfg).to(device)
+        self.model = torch.compile(self.model)
                 # ADD THESE TWO LINES
         if device.type == "cuda" and torch.cuda.device_count() > 1:
             self.model = torch.nn.DataParallel(self.model)
