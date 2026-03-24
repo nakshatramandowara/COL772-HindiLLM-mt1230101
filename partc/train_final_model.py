@@ -47,7 +47,7 @@ def parse_args():
     
     # Kept as fallback, but now overridden by grid search config
     p.add_argument("--bpe_dropout",  type=float, default=0.1) 
-    p.add_argument("--vocab_sizes",  type=int,   default=[3000], nargs="+")
+    p.add_argument("--vocab_sizes",  type=int,   default=[4500], nargs="+")
 
     args = p.parse_args()
 
@@ -97,8 +97,8 @@ def create_config(lr: float, d_model: int, n_heads: int, n_layers: int,
 # NEW EXPERIMENTS
 GRID_CONFIGS: List[Dict[str, Any]] = [
     # ── Baseline (Control) ───────────────────────────────────────────────────
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.1, bpe_dropout=0.05, label="baseline|d=256|do=0.1"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.3, bpe_dropout=0.05, label="baseline|d=256|do=0.1"),
+    # create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.1, bpe_dropout=0.05, label="baseline|d=256|do=0.1"),
+  
 
 
     # create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.3, weight_decay=0.1, bpe_dropout=0.05, label="baseline|d=256|do=0.3"),
@@ -107,10 +107,10 @@ GRID_CONFIGS: List[Dict[str, Any]] = [
 
 
     # # ── 1. Weight Tying on Larger Models ─────────────────────────────────────
-    # # create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.1, bpe_dropout=0, label="wt|d=384|do=0.1"),
-    # create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True,  dropout=0.3, weight_decay=0.1, bpe_dropout=0.05, label="wt|d=384|do=0.3"),
+    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True,  dropout=0, weight_decay=0.2, bpe_dropout=0, label="wt|d=384|do=0.1"),
+    create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=6, weight_tying=True,  dropout=0, weight_decay=0.3, bpe_dropout=0.05, label="wt|d=384|do=0.3"),
 
-    # create_config(lr=2*1e-3, d_model=512, n_heads=8, n_layers=4, weight_tying=True,  dropout=0.3, weight_decay=0.1, bpe_dropout=0.05, label="wt|d=512|do=0.3"),
+    create_config(lr=2*1e-3, d_model=512, n_heads=8, n_layers=6, weight_tying=True,  dropout=0, weight_decay=0.3, bpe_dropout=0.05, label="wt|d=512|do=0.3"),
 
     # # ── 4. Isolate: BPE Dropout (keeping do=0.1, wd=0.01 constant) ───────────
     # create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True, dropout=0.3, weight_decay=0.1, bpe_dropout=0.0, label="bpe|bpe=0.0"),
