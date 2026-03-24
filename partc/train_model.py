@@ -44,6 +44,7 @@ def parse_args():
     # Kept as fallback, but now overridden by grid search config
     args.output_model_path.mkdir(parents=True, exist_ok=True)
     p.add_argument("--bpe_dropout",  type=float, default=0) 
+    args.output_model_path.mkdir(parents=True, exist_ok=True)
     args = p.parse_args()
     return args
 
