@@ -97,7 +97,7 @@ def create_config(lr: float, d_model: int, n_heads: int, n_layers: int,
 # NEW EXPERIMENTS
 GRID_CONFIGS: List[Dict[str, Any]] = [
     # ── Baseline (Control) ───────────────────────────────────────────────────
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.1, bpe_dropout=0, label="baseline|d=256|do=0.1"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="baseline|d=256|do=0.1"),
 
     # create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.3, weight_decay=0.1, bpe_dropout=0.05, label="baseline|d=256|do=0.3"),
     # create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=6, weight_tying=True, dropout=0.3, weight_decay=0.1, bpe_dropout=0.05, label="baseline|d=256|do=0.3,L=6"),
@@ -190,7 +190,7 @@ class TextDataset(Dataset):
                 "char_lens": torch.tensor([b["char_len"]  for b in batch], dtype=torch.float),
             }
 
-        return DataLoader(self, batch_size=batch_size, shuffle=shuffle, collate_fn=collate, num_workers=nw, pin_memory=True)
+        return DataLoader(self, batch_size=batch_size, shuffle=shuffle, collate_fn=collate, num_workers=nw, pin_memory=True,persistent_workers=(nw > 0))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -226,7 +226,7 @@ class Trainer:
         lr           = config["lr"]
         weight_decay = config.get("weight_decay", 0.01)
 
-        self.optimizer = torch.optim.AdamW(self.model.parameters(), lr=lr, weight_decay=weight_decay)
+        self.optimizer = torch.optim.AdamW(self.model.parameters(), lr=lr, weight_decay=weight_decay,fused=True)
         self.scaler    = torch.amp.GradScaler("cuda") if device.type == "cuda" else None
         self._lr       = lr  # kept for scheduler eta_min calculation
 
@@ -269,7 +269,7 @@ class Trainer:
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.args.grad_clip)
                 self.optimizer.step()
-            self.optimizer.zero_grad()
+            self.optimizer.zero_grad(set_to_none=True)
 
             if step % self.args.log_every == 0 and batch_chars > 0:
                 step_bpc = batch_loss / (batch_chars * math.log(2))
