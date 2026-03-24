@@ -115,12 +115,13 @@ class MultiHeadAttention(nn.Module):
 
 
 class TransformerBlock(nn.Module):
-    def __init__(self, d_model, n_heads, d_head, pos_encoding, mode, tau):
+    def __init__(self, d_model, n_heads, d_head, pos_encoding, mode, tau,dropout):
         super().__init__()
         self.layer_norm1 = nn.LayerNorm(d_model)
         self.layer_norm2 = nn.LayerNorm(d_model)
         self.attention = MultiHeadAttention(n_heads, d_model, d_head, pos_encoding, mode, tau)
-       
+        self.dropout = nn.Dropout(dropout)
+
         hidden_dim = 4*d_model
         
         self.W_up   = nn.Parameter(torch.zeros(d_model, hidden_dim))  
@@ -133,8 +134,9 @@ class TransformerBlock(nn.Module):
         X_norm = self.layer_norm1(X)
         Z1 = self.attention(X_norm, padding_mask)
         Z = Z1 + X
+
         Z_norm = self.layer_norm2(Z)
-       
+        Z_norm=self.dropout(Z_norm)  # Apply dropout to the input of the MLP
         Z1= nn.functional.gelu(Z_norm @ self.W_up + self.b_up)
         Z2 = Z1@ self.W_down + self.b_down
    
@@ -160,11 +162,12 @@ class LanguageModel(nn.Module):
         self.tau = self.config.get("tau", 0) if self.mode == "tanh-clipped" else 0
         self.base = self.config.get("base", 10000)
         self.max_seq_len = 512
+        self.dropout=config["dropout"]
         # Define ALL layers here so PyTorch registers their parameters
         self.embedding = nn.Embedding(self.vocab_size, self.d_model)
         self.pos_encoding = PositionalEncoding(self.d_head, self.max_seq_len, base=self.base)
         self.blocks = nn.ModuleList([
-            TransformerBlock(self.d_model, self.n_heads, self.d_head, self.pos_encoding, self.mode, self.tau) 
+            TransformerBlock(self.d_model, self.n_heads, self.d_head, self.pos_encoding, self.mode, self.tau,self.dropout) 
             for _ in range(self.n_layers)
         ])
         self.layer_norm_final = nn.LayerNorm(self.d_model)
