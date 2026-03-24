@@ -70,7 +70,7 @@ class BPETokenizer:
             p0, p1 = max_freq_pair
             for chunk, count in int_chunks.items():
                 if p0 in chunk and p1 in chunk:
-                    merged = tuple(self.merge(max_freq_pair, list(chunk), count=count))
+                    merged = tuple(self.merge(max_freq_pair, list(chunk), count=count,update=True))
                 else:
                     merged = chunk
                 new_int_chunks[merged] = new_int_chunks.get(merged, 0) + count
