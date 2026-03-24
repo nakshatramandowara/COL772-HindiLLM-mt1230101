@@ -213,9 +213,14 @@ class Trainer:
 
         # Inject vocab_size from tokenizer before passing config to the model
         model_cfg = config.copy()
+
+
         model_cfg["vocab_size"] = vocab_size
 
         self.model = LanguageModel(model_cfg).to(device)
+                # ADD THESE TWO LINES
+        if device.type == "cuda" and torch.cuda.device_count() > 1:
+            self.model = torch.nn.DataParallel(self.model)
 
         # Read optimization parameters straight from our config dictionary
         lr           = config["lr"]
@@ -228,7 +233,8 @@ class Trainer:
     def _forward_bpc(self, inputs, mask, targets):
         with torch.autocast(device_type=inputs.device.type, dtype=torch.float16, enabled=inputs.is_cuda):
             logits = self.model(inputs, mask)
-            return compute_bpc_loss(logits, targets, self.model.vocab_size)
+            vocab_size = self.model.module.vocab_size if hasattr(self.model, 'module') else self.model.vocab_size
+            return compute_bpc_loss(logits, targets, vocab_size)
 
     def _run_bpc_loop(self, dataloader, step_fn=None) -> float:
         total_loss, total_chars = 0.0, 0.0
@@ -300,7 +306,7 @@ class Trainer:
                         "epoch":       epoch,
                         "model_state": self.model.state_dict(),
                         "val_bpc":     val_bpc,
-                        "config":      self.model.config,
+                        "config":      (self.model.module if hasattr(self.model, 'module') else self.model).config,
                         "tokenizer":   ckpt_info.get("tokenizer"),
                     }, self.args.ckpt_dir / "best_model.pt")
             else:
