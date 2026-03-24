@@ -31,7 +31,7 @@ PAD_ID = 0
 def parse_args():
     p = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 
-    p.add_argument("--output_model_path", type=Path,  default=ROOT_DIR / "outputs" / "best_model.pt")
+    p.add_argument("--output_model_path", type=Path,  required=True)
     p.add_argument("--train_path",   type=Path,  default=ROOT_DIR / "data" / "train.txt")
     p.add_argument("--valid_path",   type=Path,  default=ROOT_DIR / "data" / "valid.txt")
     p.add_argument("--corpus_file",  type=Path,  default=ROOT_DIR / "data" / "tokenizer_corpus.txt")
@@ -45,11 +45,6 @@ def parse_args():
     # Kept as fallback, but now overridden by grid search config
     p.add_argument("--bpe_dropout",  type=float, default=0) 
     args = p.parse_args()
-
-    # Ensure the parent directory for the model path exists
-    args.output_model_path = args.output_model_path.resolve()
-    args.output_model_path.parent.mkdir(parents=True, exist_ok=True)
-
     return args
 
 class TextDataset(Dataset):
@@ -170,7 +165,7 @@ class Trainer:
                 best_val_bpc, no_improve = val_bpc, 0
                 torch.save({"epoch":epoch,"model_state": self.model.state_dict(),
                     "val_bpc":     val_bpc,
-                    "config":      self.model.config,}, self.args.output_model_path)
+                    "config":      self.model.config,}, self.args.output_model_path /"model.pt")
             else:
                 no_improve += 1
 
