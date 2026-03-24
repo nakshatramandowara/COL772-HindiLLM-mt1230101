@@ -7,10 +7,9 @@ Runs end-to-end on a local machine with AMP optimizations.
 import argparse
 import math
 import os
-import json
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Any
+from typing import Dict, List, Any
 
 import torch
 import torch.nn as nn
@@ -32,33 +31,25 @@ PAD_ID = 0
 def parse_args():
     p = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 
-    p.add_argument("--output_dir",   type=Path,  default=None)
-    p.add_argument("--train_file",   type=Path,  default=ROOT_DIR / "data" / "train.txt")
-    p.add_argument("--valid_file",   type=Path,  default=ROOT_DIR / "data" / "valid.txt")
+    p.add_argument("--output_model_path", type=Path,  default=ROOT_DIR / "outputs" / "best_model.pt")
+    p.add_argument("--train_path",   type=Path,  default=ROOT_DIR / "data" / "train.txt")
+    p.add_argument("--valid_path",   type=Path,  default=ROOT_DIR / "data" / "valid.txt")
     p.add_argument("--corpus_file",  type=Path,  default=ROOT_DIR / "data" / "tokenizer_corpus.txt")
     p.add_argument("--tokenizer_path",type=Path, default=None)
     p.add_argument("--batch_size",   type=int,   default=32)
     p.add_argument("--max_seq_len",  type=int,   default=512)
-    p.add_argument("--tune_epochs",  type=int,   default=12)
-    p.add_argument("--final_epochs", type=int,   default=24)
+    p.add_argument("--final_epochs", type=int,   default=2)
     p.add_argument("--patience",     type=int,   default=3)
     p.add_argument("--grad_clip",    type=float, default=1.0)
     p.add_argument("--log_every",    type=int,   default=200)
     
     # Kept as fallback, but now overridden by grid search config
-    p.add_argument("--bpe_dropout",  type=float, default=0.1) 
-    p.add_argument("--vocab_sizes",  type=int,   default=[3000], nargs="+")
-
+    p.add_argument("--bpe_dropout",  type=float, default=0) 
     args = p.parse_args()
 
-    out = args.output_dir.resolve() if args.output_dir else (ROOT_DIR / "outputs")
-    args.output_dir = out
-    args.tok_dir    = out / "tokenizers"
-    args.ckpt_dir   = out
-    args.plot_dir   = out / "plots"
-
-    for d in (args.tok_dir, args.ckpt_dir, args.plot_dir):
-        d.mkdir(parents=True, exist_ok=True)
+    # Ensure the parent directory for the model path exists
+    args.output_model_path = args.output_model_path.resolve()
+    args.output_model_path.parent.mkdir(parents=True, exist_ok=True)
 
     return args
 
@@ -89,60 +80,15 @@ def create_config(lr: float, d_model: int, n_heads: int, n_layers: int,
         "weight_tying": weight_tying,
         "dropout":      dropout,
         "weight_decay": weight_decay,
-        "bpe_dropout":  bpe_dropout, # Added to track token regularization
+        "bpe_dropout":  bpe_dropout, 
         "label":        label,
         "mode":         "standard",
     }
 
-# NEW EXPERIMENTS
 GRID_CONFIGS: List[Dict[str, Any]] = [
     # ── Baseline (Control) ───────────────────────────────────────────────────
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.1, bpe_dropout=0.05, label="baseline|d=256|do=0.1"),
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.3, bpe_dropout=0.05, label="baseline|d=256|do=0.1"),
-
-
-    # create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.3, weight_decay=0.1, bpe_dropout=0.05, label="baseline|d=256|do=0.3"),
-    # create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=6, weight_tying=True, dropout=0.3, weight_decay=0.1, bpe_dropout=0.05, label="baseline|d=256|do=0.3,L=6"),
-
-
-
-    # # ── 1. Weight Tying on Larger Models ─────────────────────────────────────
-    # # create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True,  dropout=0.1, weight_decay=0.1, bpe_dropout=0, label="wt|d=384|do=0.1"),
-    # create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True,  dropout=0.3, weight_decay=0.1, bpe_dropout=0.05, label="wt|d=384|do=0.3"),
-
-    # create_config(lr=2*1e-3, d_model=512, n_heads=8, n_layers=4, weight_tying=True,  dropout=0.3, weight_decay=0.1, bpe_dropout=0.05, label="wt|d=512|do=0.3"),
-
-    # # ── 4. Isolate: BPE Dropout (keeping do=0.1, wd=0.01 constant) ───────────
-    # create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True, dropout=0.3, weight_decay=0.1, bpe_dropout=0.0, label="bpe|bpe=0.0"),
-    # create_config(lr=1e-3, d_model=384, n_heads=6, n_layers=4, weight_tying=True, dropout=0.3, weight_decay=0.1, bpe_dropout=0.1, label="bpe|bpe=0.1"),
-
-
+    create_config(lr=1e-3, d_model=64 ,n_heads=2, n_layers=2, weight_tying=True, dropout=0, weight_decay=0, bpe_dropout=0, label="baseline|d=256"),
 ]
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# TOKENIZERS
-# ══════════════════════════════════════════════════════════════════════════════
-
-def train_tokenizers(output_dir, corpus_path, train_path, vocab_sizes):
-    tok_paths = {}
-    
-    # Read and combine both files
-    corpus_text = corpus_path.read_text(encoding="utf-8")
-    train_text = train_path.read_text(encoding="utf-8")
-    combined_corpus = corpus_text + "\n" + train_text[:len(train_text) // 10]  
-    print(len(combined_corpus.splitlines()), "lines in combined corpus for tokenizer training.")
-    for vs in vocab_sizes:
-        print(f"  • Training tokenizer with vocab size {vs}...")
-        save_path = output_dir / f"tokenizer_{vs}"
-        if save_path.exists():
-            print("    tokenizer already exists, skipping training.")
-        else:
-            tok = BPETokenizer(vs)
-            tok.train(combined_corpus)  # Train on the combined text
-            tok.save(save_path)
-        tok_paths[str(vs)] = save_path
-    return tok_paths
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -192,7 +138,7 @@ class TextDataset(Dataset):
                 "char_lens": torch.tensor([b["char_len"]  for b in batch], dtype=torch.float),
             }
 
-        return DataLoader(self, batch_size=batch_size, shuffle=shuffle, collate_fn=collate, num_workers=nw, pin_memory=True,persistent_workers=(nw > 0))
+        return DataLoader(self, batch_size=batch_size, shuffle=shuffle, collate_fn=collate, num_workers=nw, pin_memory=True)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -213,31 +159,22 @@ class Trainer:
         self.epochs    = epochs
         self.args      = args
 
-        # Inject vocab_size from tokenizer before passing config to the model
         model_cfg = config.copy()
-
-
         model_cfg["vocab_size"] = vocab_size
 
         self.model = LanguageModel(model_cfg).to(device)
-        # self.model = torch.compile(self.model)
-                # ADD THESE TWO LINES
-        if device.type == "cuda" and torch.cuda.device_count() > 1:
-            self.model = torch.nn.DataParallel(self.model)
 
-        # Read optimization parameters straight from our config dictionary
         lr           = config["lr"]
         weight_decay = config.get("weight_decay", 0.01)
 
-        self.optimizer = torch.optim.AdamW(self.model.parameters(), lr=lr, weight_decay=weight_decay,fused=True)
+        self.optimizer = torch.optim.AdamW(self.model.parameters(), lr=lr, weight_decay=weight_decay)
         self.scaler    = torch.amp.GradScaler("cuda") if device.type == "cuda" else None
-        self._lr       = lr  # kept for scheduler eta_min calculation
+        self._lr       = lr  
 
     def _forward_bpc(self, inputs, mask, targets):
         with torch.autocast(device_type=inputs.device.type, dtype=torch.float16, enabled=inputs.is_cuda):
             logits = self.model(inputs, mask)
-            vocab_size = self.model.module.vocab_size if hasattr(self.model, 'module') else self.model.vocab_size
-            return compute_bpc_loss(logits, targets, vocab_size)
+            return compute_bpc_loss(logits, targets, self.model.vocab_size)
 
     def _run_bpc_loop(self, dataloader, step_fn=None) -> float:
         total_loss, total_chars = 0.0, 0.0
@@ -272,7 +209,7 @@ class Trainer:
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.args.grad_clip)
                 self.optimizer.step()
-            self.optimizer.zero_grad(set_to_none=True)
+            self.optimizer.zero_grad()
 
             if step % self.args.log_every == 0 and batch_chars > 0:
                 step_bpc = batch_loss / (batch_chars * math.log(2))
@@ -285,11 +222,10 @@ class Trainer:
         with torch.no_grad():
             return self._run_bpc_loop(dataloader)
 
-    def fit(self, train_dl, valid_dl, is_final=False, ckpt_info=None):
+    def fit(self, train_dl, valid_dl, is_final=False):
         eta_min   = self._lr * (0.05 if is_final else 0.1)
         scheduler = CosineAnnealingLR(self.optimizer, T_max=self.epochs, eta_min=eta_min)
 
-        train_hist, valid_hist = [], []
         best_val_bpc = float("inf")
         no_improve   = 0
 
@@ -298,20 +234,16 @@ class Trainer:
             scheduler.step()
             val_bpc = self._evaluate(valid_dl)
 
-            train_hist.append(train_bpc)
-            valid_hist.append(val_bpc)
-
             improved = val_bpc < best_val_bpc
             if improved:
                 best_val_bpc, no_improve = val_bpc, 0
-                if is_final and ckpt_info:
+                if is_final:
                     torch.save({
                         "epoch":       epoch,
                         "model_state": self.model.state_dict(),
                         "val_bpc":     val_bpc,
-                        "config":      (self.model.module if hasattr(self.model, 'module') else self.model).config,
-                        "tokenizer":   ckpt_info.get("tokenizer"),
-                    }, self.args.ckpt_dir / "best_model.pt")
+                        "config":      self.model.config,
+                    }, self.args.output_model_path)
             else:
                 no_improve += 1
 
@@ -326,113 +258,26 @@ class Trainer:
         if self.device.type == "cuda":
             torch.cuda.empty_cache()
 
-        return valid_hist, train_hist, best_val_bpc
+        return best_val_bpc
 
 
-# ══════════════════════════════════════════════════════════════════════════════
-# EXPERIMENT RUNNERS
-# ══════════════════════════════════════════════════════════════════════════════
-
-def run_grid_search(tokenizer, device, args) -> Dict[str, Any]:
-    print(f"\n{'='*60}\n  HYPERPARAMETER GRID SEARCH  ({len(GRID_CONFIGS)} configs)\n{'='*60}")
-
-    # Validation dataloader is shared (validation should never have BPE dropout)
-    valid_dl = TextDataset(args.valid_file, tokenizer, args.max_seq_len, bpe_dropout=0.0).build_loader(args.batch_size, shuffle=False)
-
-    all_results: Dict[str, List[float]] = {}
-    summary: List[Dict] = []
-    best_bpc    = float("inf")
-    best_config = GRID_CONFIGS[0]
-
-    for i, config in enumerate(GRID_CONFIGS, 1):
-        label = config["label"]
-        print(f"\n[{i}/{len(GRID_CONFIGS)}] {label}")
-
-        # Re-initialize training dataloader inside the loop to inject the config's BPE dropout
-        current_bpe_dropout = config.get("bpe_dropout", args.bpe_dropout)
-        train_dl = TextDataset(
-            args.train_file, tokenizer, args.max_seq_len, bpe_dropout=current_bpe_dropout
-        ).build_loader(args.batch_size, shuffle=True)
-
-        val_hist, _, best_val = Trainer(config, tokenizer.get_vocab_size(), args.tune_epochs, device, args).fit(train_dl, valid_dl)
-        all_results[label] = val_hist
-        summary.append({"label": label, "best_val_bpc": best_val, **config})
-
-        if best_val < best_bpc:
-            best_bpc    = best_val
-            best_config = config
-
-    # Print ranked summary table
-    summary.sort(key=lambda r: r["best_val_bpc"])
-    print(f"\n{'='*60}\n  GRID SEARCH RESULTS (ranked)\n{'='*60}")
-    print(f"  {'Rank':<5} {'BPC':>8}  Label")
-    for rank, row in enumerate(summary, 1):
-        marker = " ← best" if rank == 1 else ""
-        print(f"  {rank:<5} {row['best_val_bpc']:>8.4f}  {row['label']}{marker}")
-
-    _save_plot_data(all_results, "Validation BPC — Grid Search", args.plot_dir / "grid_search_bpc.png")
-    _save_plot_data({r["label"]: [r["best_val_bpc"]] for r in summary}, "Grid Search Summary", args.plot_dir / "grid_search_summary.png")
-
-    with open(args.plot_dir / "grid_search_summary.json", "w", encoding="utf-8") as f:
-        json.dump(summary, f, indent=4)
-
-    print(f"\n  Best config: {best_config['label']}  (Val BPC = {best_bpc:.4f})")
-    return best_config
-
-
-def compare_tokenizers(tok_paths, best_config, device, args) -> Tuple[Dict[str, List[float]], str]:
-    print(f"\n{'='*60}\n  TOKENIZER COMPARISON\n{'='*60}")
-    results: Dict[str, List[float]] = {}
-    
-    current_bpe_dropout = best_config.get("bpe_dropout", args.bpe_dropout)
-
-    for tok_name, tok_path in tok_paths.items():
-        tok = BPETokenizer()
-        tok.load(str(tok_path))
-        print(f"\n── Tokenizer: {tok_name} (vocab_size={tok.get_vocab_size()})")
-
-        train_dl = TextDataset(args.train_file, tok, args.max_seq_len, bpe_dropout=current_bpe_dropout).build_loader(args.batch_size, shuffle=True)
-        valid_dl = TextDataset(args.valid_file, tok, args.max_seq_len, bpe_dropout=0.0).build_loader(args.batch_size, shuffle=False)
-
-        val_hist, _, _ = Trainer(best_config, tok.get_vocab_size(), args.tune_epochs, device, args).fit(train_dl, valid_dl)
-        results[tok_name] = val_hist
-
-    best_tok = min(results, key=lambda k: min(results[k]))
-    _save_plot_data(
-        {f"vocab={k}": v for k, v in results.items()},
-        "Tokenizer Comparison",
-        args.plot_dir / "tokenizer_comparison_bpc.png",
-    )
-    return results, best_tok
-
-
-def final_train(best_tok_name, tok_paths, best_config, device, args) -> None:
-    print(f"\n{'='*60}\n  FINAL TRAINING  —  tokenizer={best_tok_name}  config={best_config['label']}\n{'='*60}\n")
+def final_train(tokenizer_path, best_config, device, args) -> None:
+    if not tokenizer_path or not Path(tokenizer_path).exists():
+        raise FileNotFoundError("Valid --tokenizer_path is required. Please provide a path to your trained tokenizer.")
+        
+    print(f"\n{'='*60}\n  FINAL TRAINING  —  tokenizer={tokenizer_path}  config={best_config['label']}\n{'='*60}\n")
 
     tok = BPETokenizer()
-    tok.load(str(tok_paths[best_tok_name]))
+    tok.load(str(tokenizer_path))
     
     current_bpe_dropout = best_config.get("bpe_dropout", args.bpe_dropout)
 
-    train_dl = TextDataset(args.train_file, tok, args.max_seq_len, bpe_dropout=current_bpe_dropout).build_loader(args.batch_size, shuffle=True)
-    valid_dl = TextDataset(args.valid_file, tok, args.max_seq_len, bpe_dropout=0.0).build_loader(args.batch_size, shuffle=False)
+    train_dl = TextDataset(args.train_path, tok, args.max_seq_len, bpe_dropout=current_bpe_dropout).build_loader(args.batch_size, shuffle=True)
+    valid_dl = TextDataset(args.valid_path, tok, args.max_seq_len, bpe_dropout=0.0).build_loader(args.batch_size, shuffle=False)
 
-    val_hist, train_hist, _ = Trainer(
+    Trainer(
         best_config, tok.get_vocab_size(), args.final_epochs, device, args,
-    ).fit(train_dl, valid_dl, is_final=True, ckpt_info={"tokenizer": best_tok_name})
-
-    _save_plot_data(
-        {"Train BPC": train_hist, "Validation BPC": val_hist},
-        "Final Model BPC",
-        args.plot_dir / "final_model_bpc.png",
-    )
-
-
-def _save_plot_data(data: Dict, title: str, save_path: Path) -> None:
-    json_path = save_path.with_suffix(".json")
-    with open(json_path, "w", encoding="utf-8") as f:
-        json.dump({"title": title, "data": data}, f, indent=4)
-    print(f"  [INFO] Saved plot data → {json_path}")
+    ).fit(train_dl, valid_dl, is_final=True)
 
 
 if __name__ == "__main__":
@@ -443,20 +288,7 @@ if __name__ == "__main__":
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Device: {device} | Repo: {ROOT_DIR}")
 
-    # ── Tokenizers ────────────────────────────────────────────────────────────
-    tok_paths = train_tokenizers(args.tok_dir, args.corpus_file,args.train_file ,args.vocab_sizes)
+    tokenizer_path = args.tokenizer_path
+    CONFIG = GRID_CONFIGS[0]  
 
-    # ── Grid search (uses smallest tokenizer as proxy) ───────────────────────
-    proxy_label = str(args.vocab_sizes[0])
-    print(f"\n[INFO] Using tokenizer '{proxy_label}' as proxy for grid search.")
-
-    tok_proxy = BPETokenizer()
-    tok_proxy.load(str(tok_paths[proxy_label]))
-
-    best_config = GRID_CONFIGS[0]
-
-    # # ── Tokenizer comparison ─────────────────────────────────────────────────
-    # _, best_tok_name = compare_tokenizers(tok_paths, best_config, device, args)
-
-    # ── Final training ────────────────────────────────────────────────────────
-    final_train(str(3000), tok_paths, best_config, device, args)
+    final_train(tokenizer_path, CONFIG, device, args)
