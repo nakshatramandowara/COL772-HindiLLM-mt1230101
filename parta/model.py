@@ -39,7 +39,7 @@ class PositionalEncoding(nn.Module):
 
 
 class MultiHeadAttention(nn.Module):
-    def __init__(self, n_heads, d_model, d_head, pos_encoding, mode="standard", tau=0):
+    def __init__(self, n_heads, d_model, d_head, pos_encoding, mode="standard", tau=0,dropout=0):
         super().__init__()
         self.n_heads = n_heads
         self.d_model = d_model
@@ -48,11 +48,12 @@ class MultiHeadAttention(nn.Module):
         self.mode = mode
         self.tau = tau
         self.pos_encoding = pos_encoding
-        self.dropout = nn.Dropout(0.1)  #added dropout
+        self.dropout = dropout
         self.W_Q = nn.Parameter(torch.zeros(self.d_inner, self.d_model))
         self.W_K = nn.Parameter(torch.zeros(self.d_inner, self.d_model))
         self.W_V = nn.Parameter(torch.zeros(self.d_inner, self.d_model))
         self.W_O = nn.Parameter(torch.zeros(self.d_model, self.d_inner))
+        self.resid_dropout = nn.Dropout(dropout)
 
     def forward(self, x, attention_mask):
         B, L, _ = x.size()
@@ -69,11 +70,11 @@ class MultiHeadAttention(nn.Module):
             pad_mask = (attention_mask == 1).view(B, 1, 1, L)
             combined_mask = causal_mask & pad_mask
             
-            # 2. Use Native PyTorch Attention (Automatically routes to FlashAttention/Memory-Efficient Attention)
+            # 2. Use Pytorch's Flash attention (attention dropout handled here)
             out = torch.nn.functional.scaled_dot_product_attention(
                 Q, K, V, 
                 attn_mask=combined_mask,
-                dropout_p=0.0 # Change to 0.1 if you want attention dropout
+                dropout_p=self.dropout if self.training else 0.0
             )
             
         else:
@@ -86,28 +87,14 @@ class MultiHeadAttention(nn.Module):
             S = S.masked_fill((attention_mask == 0).view(B, 1, 1, L), float('-inf'))
             
             Attn = torch.softmax(S, dim=-1)
+            Attn = nn.functional.dropout(Attn, p=self.dropout, training=self.training)
             out = Attn @ V
-        # S = Q @ K.transpose(-2, -1) / math.sqrt(self.d_head)  # (B, n_heads, L, L)
-    
-        # if self.mode == "tanh-clipped":
-        #     S = self.tau * torch.tanh(S)
-    
-        # M = torch.triu(torch.full((L, L), float('-inf'), device=x.device), diagonal=1)
-        # S = S + M.unsqueeze(0).unsqueeze(0)
-        # S = S.masked_fill((attention_mask == 0).view(B, 1, 1, L), float('-inf'))
-    
-        # Attn = torch.softmax(S, dim=-1)  # (B, n_heads, L, L)
-    
-        # # weighted sum of V
-        # out = Attn @ V  # (B, n_heads, L, d_head)
         
         # merge heads from (B, n_heads, L, d_head) to (B, L, d_inner)
         out = out.transpose(1, 2).contiguous().view(B, L, self.d_inner)
         
-        return out @ self.W_O.T
-        # return torch.concat([head(X, total_mask) for head in self.heads], dim=-1) @ self.W_O
-        # return (torch.concat([head(X,total_mask) for head in self.heads],dim=-1)) @ self.W_O.T#head(X) = head.forward(X) bcz of nn.Module
-    #python is amazing, concatenating all (B,L,d_head) outputs in a single line of code just using list comprehension
+        # Project and apply residual dropout
+        return self.resid_dropout(out @ self.W_O.T)
 
 
 class TransformerBlock(nn.Module):
@@ -115,8 +102,8 @@ class TransformerBlock(nn.Module):
         super().__init__()
         self.layer_norm1 = nn.LayerNorm(d_model)
         self.layer_norm2 = nn.LayerNorm(d_model)
-        self.attention = MultiHeadAttention(n_heads, d_model, d_head, pos_encoding, mode, tau)
-        self.dropout = nn.Dropout(dropout)
+        self.attention = MultiHeadAttention(n_heads, d_model, d_head, pos_encoding, mode, tau,dropout)
+        self.mlp_dropout = nn.Dropout(dropout)
 
         hidden_dim = 4*d_model
         
@@ -128,13 +115,13 @@ class TransformerBlock(nn.Module):
 
     def forward(self, X, padding_mask):
         X_norm = self.layer_norm1(X)
-        Z1 = self.attention(X_norm, padding_mask)
+        Z1 = self.attention(X_norm, padding_mask)  # dropout already applied inside attention (after W_O projection)
         Z = Z1 + X
 
         Z_norm = self.layer_norm2(Z)
-        Z_norm=self.dropout(Z_norm)  # Apply dropout to the input of the MLP
-        Z1= nn.functional.gelu(Z_norm @ self.W_up + self.b_up)
-        Z2 = Z1@ self.W_down + self.b_down
+        Z1 = nn.functional.gelu(Z_norm @ self.W_up + self.b_up)
+        Z2 = Z1 @ self.W_down + self.b_down
+        Z2 = self.mlp_dropout(Z2)  # Dropout after MLP output, before residual add
    
         return Z + Z2
        
@@ -161,6 +148,7 @@ class LanguageModel(nn.Module):
         self.dropout=config["dropout"]
         # Define ALL layers here so PyTorch registers their parameters
         self.embedding = nn.Embedding(self.vocab_size, self.d_model)
+        self.embed_dropout = nn.Dropout(self.dropout)
         self.pos_encoding = PositionalEncoding(self.d_head, self.max_seq_len, base=self.base)
         self.blocks = nn.ModuleList([
             TransformerBlock(self.d_model, self.n_heads, self.d_head, self.pos_encoding, self.mode, self.tau,self.dropout) 
@@ -179,8 +167,6 @@ class LanguageModel(nn.Module):
         for name, param in self.named_parameters():
             if not param.requires_grad:
                 continue
-            # if 'embedding' in name:
-            #     nn.init.normal_(param, mean=0.0, std=0.02)
             # Matrices (like W_Q, W_K, W_V, Linear weights) get Xavier initialization
             if param.dim() >= 2:
                 nn.init.xavier_uniform_(param)
@@ -248,6 +234,7 @@ class LanguageModel(nn.Module):
         """
         padding_mask = attention_mask
         X = self.embedding(input_ids)
+        X = self.embed_dropout(X)
         
       
         for i, block in enumerate(self.blocks):
