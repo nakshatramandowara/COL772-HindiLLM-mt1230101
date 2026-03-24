@@ -459,4 +459,4 @@ if __name__ == "__main__":
     # _, best_tok_name = compare_tokenizers(tok_paths, best_config, device, args)
 
     # ── Final training ────────────────────────────────────────────────────────
-    final_train(best_tok_name, tok_paths, best_config, device, args)
+    final_train(3000, tok_paths, best_config, device, args)
