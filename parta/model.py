@@ -180,8 +180,8 @@ class LanguageModel(nn.Module):
         for name, param in self.named_parameters():
             if not param.requires_grad:
                 continue
-            if 'embedding' in name:
-                nn.init.normal_(param, mean=0.0, std=0.02)
+            # if 'embedding' in name:
+            #     nn.init.normal_(param, mean=0.0, std=0.02)
             # Matrices (like W_Q, W_K, W_V, Linear weights) get Xavier initialization
             if param.dim() >= 2:
                 nn.init.xavier_uniform_(param)
