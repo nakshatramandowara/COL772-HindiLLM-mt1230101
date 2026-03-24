@@ -1,8 +1,3 @@
-"""
-COL772 — Hindi LLM · Part C  ·  Full training pipeline
-=======================================================
-Runs end-to-end on a local machine with AMP optimizations.
-"""
 
 import argparse
 import math
