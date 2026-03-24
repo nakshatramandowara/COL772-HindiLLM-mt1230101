@@ -42,9 +42,10 @@ def parse_args():
     p.add_argument("--grad_clip",    type=float, default=1.0)
     
     # Kept as fallback, but now overridden by grid search config
-    args.output_model_path.mkdir(parents=True, exist_ok=True)
+    
     p.add_argument("--bpe_dropout",  type=float, default=0) 
     args = p.parse_args()
+    args.output_model_path.mkdir(parents=True, exist_ok=True)
     return args
 
 class TextDataset(Dataset):
