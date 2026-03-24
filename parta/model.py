@@ -39,7 +39,7 @@ class PositionalEncoding(nn.Module):
 
 
 class MultiHeadAttention(nn.Module):
-    def __init__(self, n_heads, d_model, d_head, pos_encoding, mode="standard", tau=0):
+    def __init__(self, n_heads, d_model, d_head, pos_encoding, mode="standard", tau=0,dropout=0):
         super().__init__()
         self.n_heads = n_heads
         self.d_model = d_model
@@ -48,7 +48,7 @@ class MultiHeadAttention(nn.Module):
         self.mode = mode
         self.tau = tau
         self.pos_encoding = pos_encoding
-        self.dropout = nn.Dropout(0.1)  #added dropout
+        self.dropout = dropout
         self.W_Q = nn.Parameter(torch.zeros(self.d_inner, self.d_model))
         self.W_K = nn.Parameter(torch.zeros(self.d_inner, self.d_model))
         self.W_V = nn.Parameter(torch.zeros(self.d_inner, self.d_model))
@@ -69,11 +69,11 @@ class MultiHeadAttention(nn.Module):
             pad_mask = (attention_mask == 1).view(B, 1, 1, L)
             combined_mask = causal_mask & pad_mask
             
-            # 2. Use Native PyTorch Attention (Automatically routes to FlashAttention/Memory-Efficient Attention)
+            # 2. Use Pytorch's Flash attention
             out = torch.nn.functional.scaled_dot_product_attention(
                 Q, K, V, 
                 attn_mask=combined_mask,
-                dropout_p=0.0 # Change to 0.1 if you want attention dropout
+                dropout_p=self.dropout # Change to 0.1 if you want attention dropout
             )
             
         else:
@@ -115,7 +115,7 @@ class TransformerBlock(nn.Module):
         super().__init__()
         self.layer_norm1 = nn.LayerNorm(d_model)
         self.layer_norm2 = nn.LayerNorm(d_model)
-        self.attention = MultiHeadAttention(n_heads, d_model, d_head, pos_encoding, mode, tau)
+        self.attention = MultiHeadAttention(n_heads, d_model, d_head, pos_encoding, mode, tau,dropout)
         self.dropout = nn.Dropout(dropout)
 
         hidden_dim = 4*d_model
@@ -179,8 +179,6 @@ class LanguageModel(nn.Module):
         for name, param in self.named_parameters():
             if not param.requires_grad:
                 continue
-            # if 'embedding' in name:
-            #     nn.init.normal_(param, mean=0.0, std=0.02)
             # Matrices (like W_Q, W_K, W_V, Linear weights) get Xavier initialization
             if param.dim() >= 2:
                 nn.init.xavier_uniform_(param)

@@ -37,7 +37,7 @@ def parse_args():
     p.add_argument("--tokenizer_path",type=Path, required=True)
     p.add_argument("--batch_size",   type=int,   default=32)
     p.add_argument("--max_seq_len",  type=int,   default=512)
-    p.add_argument("--final_epochs", type=int,   default=12)
+    p.add_argument("--final_epochs", type=int,   default=14)
     p.add_argument("--patience",     type=int,   default=3)
     p.add_argument("--grad_clip",    type=float, default=1.0)
     
