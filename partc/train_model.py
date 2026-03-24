@@ -35,14 +35,12 @@ def parse_args():
     p.add_argument("--train_path",   type=Path,  default=ROOT_DIR / "data" / "train.txt")
     p.add_argument("--valid_path",   type=Path,  default=ROOT_DIR / "data" / "valid.txt")
     p.add_argument("--corpus_file",  type=Path,  default=ROOT_DIR / "data" / "tokenizer_corpus.txt")
-    p.add_argument("--tokenizer_path",type=Path, default=None)
+    p.add_argument("--tokenizer_path",type=Path, required=True)
     p.add_argument("--batch_size",   type=int,   default=32)
     p.add_argument("--max_seq_len",  type=int,   default=512)
-    p.add_argument("--tune_epochs",  type=int,   default=12)
-    p.add_argument("--final_epochs", type=int,   default=24)
+    p.add_argument("--final_epochs", type=int,   default=12)
     p.add_argument("--patience",     type=int,   default=3)
     p.add_argument("--grad_clip",    type=float, default=1.0)
-    p.add_argument("--log_every",    type=int,   default=200)
     
     # Kept as fallback, but now overridden by grid search config
     p.add_argument("--bpe_dropout",  type=float, default=0) 
@@ -53,48 +51,6 @@ def parse_args():
     args.output_model_path.parent.mkdir(parents=True, exist_ok=True)
 
     return args
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# EXPERIMENT CONFIG
-# ══════════════════════════════════════════════════════════════════════════════
-
-def create_config(lr: float, d_model: int, n_heads: int, n_layers: int, 
-                  weight_tying: bool, dropout: float, weight_decay: float, 
-                  bpe_dropout: float, label: str = "") -> Dict[str, Any]:
-    """Helper to generate config dictionaries for grid search.
-    vocab_size is intentionally excluded — it is injected at runtime from the tokenizer.
-    """
-    if d_model % n_heads != 0:
-        raise ValueError(f"d_model={d_model} must be divisible by n_heads={n_heads}")
-    
-    if not label:
-        wt = "WT" if weight_tying else "noWT"
-        label = (f"lr={lr:.0e}|d={d_model}|L={n_layers}|{wt}|"
-                 f"do={dropout}|wd={weight_decay}|bpe={bpe_dropout}")
-        
-    return {
-        "lr":           lr,
-        "d_model":      d_model,
-        "n_heads":      n_heads,
-        "n_layers":     n_layers,
-        "weight_tying": weight_tying,
-        "dropout":      dropout,
-        "weight_decay": weight_decay,
-        "bpe_dropout":  bpe_dropout, 
-        "label":        label,
-        "mode":         "standard",
-    }
-
-GRID_CONFIGS: List[Dict[str, Any]] = [
-    # ── Baseline (Control) ───────────────────────────────────────────────────
-    create_config(lr=1e-3, d_model=64 ,n_heads=2, n_layers=2, weight_tying=True, dropout=0, weight_decay=0, bpe_dropout=0, label="baseline|d=256"),
-]
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# DATASET & LOADERS
-# ══════════════════════════════════════════════════════════════════════════════
 
 class TextDataset(Dataset):
     def __init__(self, file_path: Path, tokenizer: BPETokenizer, max_seq_len: int, bpe_dropout: float = 0.0):
@@ -142,18 +98,6 @@ class TextDataset(Dataset):
         return DataLoader(self, batch_size=batch_size, shuffle=shuffle, collate_fn=collate, num_workers=nw, pin_memory=True)
 
 
-# ══════════════════════════════════════════════════════════════════════════════
-# LOSS & TRAINER
-# ══════════════════════════════════════════════════════════════════════════════
-
-def compute_bpc_loss(logits: torch.Tensor, targets: torch.Tensor, vocab_size: int):
-    criterion  = nn.CrossEntropyLoss(ignore_index=PAD_ID, reduction="none")
-    per_token  = criterion(logits.view(-1, vocab_size), targets.view(-1)).view(targets.shape)
-    valid_mask = targets != PAD_ID
-    loss       = per_token.sum() / valid_mask.sum().clamp_min(1.0)
-    return loss, per_token, valid_mask
-
-
 class Trainer:
     def __init__(self, config, vocab_size, epochs, device, args):
         self.device    = device
@@ -172,86 +116,68 @@ class Trainer:
         self.scaler    = torch.amp.GradScaler("cuda") if device.type == "cuda" else None
         self._lr       = lr  
 
-    def _forward_bpc(self, inputs, mask, targets):
-        with torch.autocast(device_type=inputs.device.type, dtype=torch.float16, enabled=inputs.is_cuda):
-            logits = self.model(inputs, mask)
-            return compute_bpc_loss(logits, targets, self.model.vocab_size)
-
-    def _run_bpc_loop(self, dataloader, step_fn=None) -> float:
+    def _run_epoch(self, dataloader, is_train=False):
+        self.model.train() if is_train else self.model.eval()
+        criterion = nn.CrossEntropyLoss(ignore_index=PAD_ID, reduction="none")
+        
         total_loss, total_chars = 0.0, 0.0
-        for step, batch in enumerate(dataloader):
-            inputs  = batch["input_ids"].to(self.device)
-            mask    = batch["attn_mask"].to(self.device)
-            targets = batch["targets"].to(self.device)
 
-            loss, per_token, valid_mask = self._forward_bpc(inputs, mask, targets)
+        with torch.set_grad_enabled(is_train):
+            for batch in dataloader:
+                inputs  = batch["input_ids"].to(self.device)
+                mask    = batch["attn_mask"].to(self.device)
+                targets = batch["targets"].to(self.device)
 
-            batch_loss  = (per_token.detach() * valid_mask).sum().item()
-            batch_chars = batch["char_lens"].sum().item()
-            total_loss  += batch_loss
-            total_chars += batch_chars
+                with torch.autocast(device_type=self.device.type, dtype=torch.float16, enabled=self.device.type == "cuda"):
+                    logits = self.model(inputs, mask)
+                    per_token  = criterion(logits.view(-1, self.model.vocab_size), targets.view(-1)).view(targets.shape)
+                    valid_mask = targets != PAD_ID
+                    loss = per_token.sum() / valid_mask.sum().clamp_min(1.0)
 
-            if step_fn:
-                step_fn(loss, step, batch_loss, batch_chars)
+                total_loss += (per_token.detach() * valid_mask).sum().item()
+                total_chars += batch["char_lens"].sum().item()
+
+                if is_train:
+                    if self.scaler:
+                        self.scaler.scale(loss).backward()
+                        self.scaler.unscale_(self.optimizer)
+                        torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.args.grad_clip)
+                        self.scaler.step(self.optimizer)
+                        self.scaler.update()
+                    else:
+                        loss.backward()
+                        torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.args.grad_clip)
+                        self.optimizer.step()
+                        
+                    self.optimizer.zero_grad()
 
         return total_loss / (max(total_chars, 1e-9) * math.log(2))
-
-    def _train_epoch(self, dataloader, epoch) -> float:
-        self.model.train()
-
-        def step_fn(loss, step, batch_loss, batch_chars):
-            if self.scaler:
-                self.scaler.scale(loss).backward()
-                self.scaler.unscale_(self.optimizer)
-                torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.args.grad_clip)
-                self.scaler.step(self.optimizer)
-                self.scaler.update()
-            else:
-                loss.backward()
-                torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.args.grad_clip)
-                self.optimizer.step()
-            self.optimizer.zero_grad()
-
-            if step % self.args.log_every == 0 and batch_chars > 0:
-                step_bpc = batch_loss / (batch_chars * math.log(2))
-                print(f"  Epoch {epoch}/{self.epochs} | step {step:>5}/{len(dataloader)} | batch BPC: {step_bpc:.4f}")
-
-        return self._run_bpc_loop(dataloader, step_fn=step_fn)
-
-    def _evaluate(self, dataloader) -> float:
-        self.model.eval()
-        with torch.no_grad():
-            return self._run_bpc_loop(dataloader)
-
-    def fit(self, train_dl, valid_dl, is_final=False):
-        eta_min   = self._lr * (0.05 if is_final else 0.1)
+    
+    def fit(self, train_dl, valid_dl):
+        eta_min   = self._lr * 0.1
         scheduler = CosineAnnealingLR(self.optimizer, T_max=self.epochs, eta_min=eta_min)
 
         best_val_bpc = float("inf")
         no_improve   = 0
 
         for epoch in range(1, self.epochs + 1):
-            train_bpc = self._train_epoch(train_dl, epoch)
+            train_bpc = self._run_epoch(train_dl, is_train=True)
             scheduler.step()
-            val_bpc = self._evaluate(valid_dl)
+            val_bpc = self._run_epoch(valid_dl, is_train=False)
 
             improved = val_bpc < best_val_bpc
             if improved:
                 best_val_bpc, no_improve = val_bpc, 0
-                if is_final:
-                    torch.save({
-                        "epoch":       epoch,
-                        "model_state": self.model.state_dict(),
-                        "val_bpc":     val_bpc,
-                        "config":      self.model.config,
-                    }, self.args.output_model_path)
+                torch.save({"epoch":epoch,"model_state": self.model.state_dict(),
+                    "val_bpc":     val_bpc,
+                    "config":      self.model.config,}, self.args.output_model_path)
             else:
                 no_improve += 1
 
             marker = "✓" if improved else ""
             print(f"  Epoch {epoch:>2}/{self.epochs} | Train BPC: {train_bpc:.4f} | Val BPC: {val_bpc:.4f}  {marker}")
 
-            if is_final and no_improve >= self.args.patience:
+            if no_improve >= self.args.patience:
                 print(f"  Early stopping at epoch {epoch}.")
                 break
 
@@ -260,25 +186,6 @@ class Trainer:
             torch.cuda.empty_cache()
 
         return best_val_bpc
-
-
-def final_train(tokenizer_path, best_config, device, args) -> None:
-    if not tokenizer_path or not Path(tokenizer_path).exists():
-        raise FileNotFoundError("Valid --tokenizer_path is required. Please provide a path to your trained tokenizer.")
-        
-    print(f"\n{'='*60}\n  FINAL TRAINING  —  tokenizer={tokenizer_path}  config={best_config['label']}\n{'='*60}\n")
-
-    tok = BPETokenizer()
-    tok.load(str(tokenizer_path))
-    
-    current_bpe_dropout = best_config.get("bpe_dropout", args.bpe_dropout)
-
-    train_dl = TextDataset(args.train_path, tok, args.max_seq_len, bpe_dropout=current_bpe_dropout).build_loader(args.batch_size, shuffle=True)
-    valid_dl = TextDataset(args.valid_path, tok, args.max_seq_len, bpe_dropout=0.0).build_loader(args.batch_size, shuffle=False)
-
-    Trainer(
-        best_config, tok.get_vocab_size(), args.final_epochs, device, args,
-    ).fit(train_dl, valid_dl, is_final=True)
 
 
 if __name__ == "__main__":
@@ -290,6 +197,15 @@ if __name__ == "__main__":
     print(f"Device: {device} | Repo: {ROOT_DIR}")
 
     tokenizer_path = args.tokenizer_path
-    CONFIG = GRID_CONFIGS[0]  
+    tok = BPETokenizer()
+    tok.load(str(tokenizer_path))
+    CONFIG = {"lr": 1e-3, "d_model": 384, "n_heads": 6, "n_layers": 6,
+    "weight_tying": True, "dropout": 0, "weight_decay": 0.3,
+    "bpe_dropout": 0.05, "label": "wt|d=384|wd=0.3", "mode": "standard"} 
 
-    final_train(tokenizer_path, CONFIG, device, args)
+    current_bpe_dropout = CONFIG.get("bpe_dropout", args.bpe_dropout)
+
+    train_dl = TextDataset(args.train_path, tok, args.max_seq_len, bpe_dropout=current_bpe_dropout).build_loader(args.batch_size, shuffle=True)
+    valid_dl = TextDataset(args.valid_path, tok, args.max_seq_len, bpe_dropout=0.0).build_loader(args.batch_size, shuffle=False)
+
+    Trainer(CONFIG, tok.get_vocab_size(), args.final_epochs, device, args).fit(train_dl, valid_dl)
