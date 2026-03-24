@@ -97,7 +97,9 @@ def create_config(lr: float, d_model: int, n_heads: int, n_layers: int,
 # NEW EXPERIMENTS
 GRID_CONFIGS: List[Dict[str, Any]] = [
     # ── Baseline (Control) ───────────────────────────────────────────────────
-    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.01, bpe_dropout=0, label="baseline|d=256|do=0.1"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.1, bpe_dropout=0.05, label="baseline|d=256|do=0.1"),
+    create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.1, weight_decay=0.3, bpe_dropout=0.05, label="baseline|d=256|do=0.1"),
+
 
     # create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=4, weight_tying=True, dropout=0.3, weight_decay=0.1, bpe_dropout=0.05, label="baseline|d=256|do=0.3"),
     # create_config(lr=1e-3, d_model=256, n_heads=4, n_layers=6, weight_tying=True, dropout=0.3, weight_decay=0.1, bpe_dropout=0.05, label="baseline|d=256|do=0.3,L=6"),
