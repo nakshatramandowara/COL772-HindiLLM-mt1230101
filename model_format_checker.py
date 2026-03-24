@@ -15,7 +15,7 @@ def load_model_and_tokenizer(model_path, tokenizer_path):
     tok = BPETokenizer()
     tok.load(tokenizer_path)
     
-    ckpt = torch.load(os.path.join(model_path, "best_model.pt"), map_location="cpu")
+    ckpt = torch.load(os.path.join(model_path, "model.pt"), map_location="cpu")
     
     model = LanguageModel(ckpt["config"])
     model.load_state_dict(ckpt["model_state"])
