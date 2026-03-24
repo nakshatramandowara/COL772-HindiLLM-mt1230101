@@ -34,7 +34,6 @@ def parse_args():
     p.add_argument("--output_model_path", type=Path,  required=True)
     p.add_argument("--train_path",   type=Path,  default=ROOT_DIR / "data" / "train.txt")
     p.add_argument("--valid_path",   type=Path,  default=ROOT_DIR / "data" / "valid.txt")
-    p.add_argument("--corpus_file",  type=Path,  default=ROOT_DIR / "data" / "tokenizer_corpus.txt")
     p.add_argument("--tokenizer_path",type=Path, required=True)
     p.add_argument("--batch_size",   type=int,   default=32)
     p.add_argument("--max_seq_len",  type=int,   default=512)
@@ -183,20 +182,22 @@ class Trainer:
         return best_val_bpc
 
 
-if __name__ == "__main__":
+def main(args):
     if torch.cuda.is_available():
         torch.backends.cudnn.benchmark = True
 
-    args   = parse_args()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Device: {device} | Repo: {ROOT_DIR}")
 
     tokenizer_path = args.tokenizer_path
     tok = BPETokenizer()
     tok.load(str(tokenizer_path))
-    CONFIG = {"lr": 1e-3, "d_model": 384, "n_heads": 6, "n_layers": 6,
-    "weight_tying": True, "dropout": 0, "weight_decay": 0.3,
-    "bpe_dropout": 0.05, "label": "wt|d=384|wd=0.3", "mode": "standard"} 
+    
+    CONFIG = {
+        "lr": 1e-3, "d_model": 384, "n_heads": 6, "n_layers": 6,
+        "weight_tying": True, "dropout": 0, "weight_decay": 0.3,
+        "bpe_dropout": 0.05, "label": "wt|d=384|wd=0.3", "mode": "standard"
+    } 
 
     current_bpe_dropout = CONFIG.get("bpe_dropout", args.bpe_dropout)
 
@@ -204,3 +205,9 @@ if __name__ == "__main__":
     valid_dl = TextDataset(args.valid_path, tok, args.max_seq_len, bpe_dropout=0.0).build_loader(args.batch_size, shuffle=False)
 
     Trainer(CONFIG, tok.get_vocab_size(), args.final_epochs, device, args).fit(train_dl, valid_dl)
+
+
+if __name__ == "__main__":
+    # When run from the command line, parse the args and pass them to main()
+    parsed_args = parse_args()
+    main(parsed_args)
